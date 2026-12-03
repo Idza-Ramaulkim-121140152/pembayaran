@@ -16,6 +16,12 @@ use Illuminate\Support\Facades\Schema;
 
 class ReportSummaryService
 {
+    public function __construct(
+        private ?RegionLabelNormalizer $regionNormalizer = null,
+    ) {
+        $this->regionNormalizer ??= app(RegionLabelNormalizer::class);
+    }
+
     public function summary(?string $month = null): array
     {
         $period = $this->resolvePeriod($month);
@@ -23,14 +29,14 @@ class ReportSummaryService
         $end = $period['end'];
 
         $paidInvoices = Invoice::query()
-            ->with(['customer.package:id,name', 'customer.kecamatan:id,name', 'customer.desa:id,name,kecamatan_id', 'customer.dusun:id,name,desa_id'])
+            ->with(['customer.package:id,name', 'customer.kecamatan:id,name,code', 'customer.desa:id,name,code,kecamatan_id', 'customer.dusun:id,name,code,desa_id'])
             ->where('status', 'paid')
             ->whereNotNull('paid_at')
             ->whereBetween('paid_at', [$start->startOfDay(), $end->endOfDay()])
             ->get();
 
         $overdueInvoices = Invoice::query()
-            ->with(['customer.package:id,name', 'customer.kecamatan:id,name', 'customer.desa:id,name,kecamatan_id', 'customer.dusun:id,name,desa_id'])
+            ->with(['customer.package:id,name', 'customer.kecamatan:id,name,code', 'customer.desa:id,name,code,kecamatan_id', 'customer.dusun:id,name,code,desa_id'])
             ->where('status', '!=', 'cancelled')
             ->where(function ($q) use ($end) {
                 $q->where('status', '!=', 'paid')
@@ -45,7 +51,7 @@ class ReportSummaryService
             ->get();
 
         $installations = Customer::query()
-            ->with(['package:id,name', 'kecamatan:id,name', 'desa:id,name,kecamatan_id', 'dusun:id,name,desa_id'])
+            ->with(['package:id,name', 'kecamatan:id,name,code', 'desa:id,name,code,kecamatan_id', 'dusun:id,name,code,desa_id'])
             ->whereBetween('activation_date', [$start->toDateString(), $end->toDateString()])
             ->get();
 
@@ -70,7 +76,7 @@ class ReportSummaryService
             ->sum('amount');
 
         $terminations = CustomerTerminationRequest::query()
-            ->with(['customer.package:id,name', 'customer.kecamatan:id,name', 'customer.desa:id,name,kecamatan_id', 'customer.dusun:id,name,desa_id'])
+            ->with(['customer.package:id,name', 'customer.kecamatan:id,name,code', 'customer.desa:id,name,code,kecamatan_id', 'customer.dusun:id,name,code,desa_id'])
             ->where('status', 'completed')
             ->whereBetween('completed_at', [$start->startOfDay(), $end->endOfDay()])
             ->get();
@@ -86,8 +92,8 @@ class ReportSummaryService
         $purchaseTotal = (float) $purchaseExpenses->sum('amount');
         $expenseTotal = (float) $operationalExpenses->sum('amount');
         $activeCustomerBase = Customer::query()->where('is_active', true)->count() + $terminations->count();
-        $paymentsByRegion = $this->invoiceGroupRows($paidInvoices, fn (Invoice $invoice) => $this->regionLabel($invoice->customer));
-        $overdueByRegion = $this->invoiceGroupRows($overdueInvoices, fn (Invoice $invoice) => $this->regionLabel($invoice->customer));
+        $paymentsByRegion = $this->invoiceRegionGroupRows($paidInvoices);
+        $overdueByRegion = $this->invoiceRegionGroupRows($overdueInvoices);
         $monthlyBudgetInsights = app(MonthlyBudgetService::class)->buildInsights(
             Carbon::parse($start->toDateString())->startOfDay(),
             Carbon::parse($end->toDateString())->endOfDay()
@@ -142,7 +148,7 @@ class ReportSummaryService
                 'top_overdue_region' => $overdueByRegion[0] ?? null,
             ],
             'revenue_by_package' => $this->invoiceGroupRows($paidInvoices, fn (Invoice $invoice) => $this->packageLabel($invoice->customer)),
-            'installations_by_region' => $this->customerGroupRows($installations, fn (Customer $customer) => $this->regionLabel($customer), 'installation_fee'),
+            'installations_by_region' => $this->customerRegionGroupRows($installations, 'installation_fee'),
             'payments_by_region' => $paymentsByRegion,
             'inactive_by_region' => $this->terminationGroupRows($terminations),
             'purchases' => $this->transactionGroupRows($purchaseExpenses, 'source'),
@@ -384,31 +390,49 @@ class ReportSummaryService
             ->all();
     }
 
-    private function customerGroupRows(Collection $customers, callable $labelResolver, string $sumField): array
+    private function invoiceRegionGroupRows(Collection $invoices): array
     {
-        return $customers
-            ->groupBy(fn (Customer $customer) => $labelResolver($customer) ?: 'Tidak Terdata')
-            ->map(fn (Collection $rows, string $label) => [
+        $rows = $this->regionNormalizer->groupByCanonicalRegion(
+            $invoices,
+            fn (Invoice $invoice) => $invoice->customer,
+            fn (Collection $rows, string $label) => [
+                'label' => $label,
+                'count' => $rows->count(),
+                'customer_count' => $rows->pluck('customer_id')->unique()->count(),
+                'total' => (float) $rows->sum('amount'),
+            ]
+        );
+
+        return collect($rows)->sortByDesc('total')->values()->all();
+    }
+
+    private function customerRegionGroupRows(Collection $customers, string $sumField): array
+    {
+        $rows = $this->regionNormalizer->groupByCanonicalRegion(
+            $customers,
+            fn (Customer $customer) => $customer,
+            fn (Collection $rows, string $label) => [
                 'label' => $label,
                 'count' => $rows->count(),
                 'total' => (float) $rows->sum($sumField),
-            ])
-            ->sortByDesc('count')
-            ->values()
-            ->all();
+            ]
+        );
+
+        return collect($rows)->sortByDesc('count')->values()->all();
     }
 
     private function terminationGroupRows(Collection $terminations): array
     {
-        return $terminations
-            ->groupBy(fn (CustomerTerminationRequest $request) => $this->regionLabel($request->customer))
-            ->map(fn (Collection $rows, string $label) => [
-                'label' => $label ?: 'Tidak Terdata',
+        $rows = $this->regionNormalizer->groupByCanonicalRegion(
+            $terminations,
+            fn (CustomerTerminationRequest $request) => $request->customer,
+            fn (Collection $rows, string $label) => [
+                'label' => $label,
                 'count' => $rows->count(),
-            ])
-            ->sortByDesc('count')
-            ->values()
-            ->all();
+            ]
+        );
+
+        return collect($rows)->sortByDesc('count')->values()->all();
     }
 
     private function transactionGroupRows(Collection $transactions, string $field): array
@@ -435,27 +459,6 @@ class ReportSummaryService
             ?: $customer->package_type
             ?: $customer->custom_package
             ?: 'Tanpa Paket';
-    }
-
-    private function regionLabel(?Customer $customer): string
-    {
-        if (!$customer) {
-            return 'Tidak Terdata';
-        }
-
-        if ($customer->dusun?->name) {
-            return $customer->dusun->name;
-        }
-
-        if ($customer->desa?->name) {
-            return $customer->desa->name;
-        }
-
-        if ($customer->kecamatan?->name) {
-            return $customer->kecamatan->name;
-        }
-
-        return $customer->area_code ?: ($customer->address ?: 'Tidak Terdata');
     }
 
     private function isPurchaseExpense(FinancialTransaction $transaction): bool

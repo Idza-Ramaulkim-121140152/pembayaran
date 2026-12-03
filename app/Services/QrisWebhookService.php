@@ -14,6 +14,7 @@ use App\Models\SiteSetting;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -1021,32 +1022,65 @@ class QrisWebhookService
 
         $defaultFinanceId = $this->paymentReceiverService->defaultCompanyFinanceReceiverId();
 
-        // 1. Update data invoice
-        $invoice->status = 'paid';
-        $invoice->paid_at = $now;
-        $invoice->tolak_info = null;
-        $invoice->qris_payment_time = $now;
-        $invoice->qris_sender = $senderName;
-        $invoice->qris_transaction_number = $refCode;
-        if (Schema::hasColumn('invoices', 'include_in_mutation')) {
-            $invoice->include_in_mutation = true;
-        }
-        if (Schema::hasColumn('invoices', 'payment_receiver_user_id')) {
-            $invoice->payment_receiver_user_id = $defaultFinanceId;
-        }
+        // 1. Kunci & update status invoice secara atomik untuk mencegah double-settle / WA ganda saat race
+        $txResult = DB::transaction(function () use ($invoice, $now, $senderName, $refCode, $defaultFinanceId): array {
+            $lockedInvoice = Invoice::query()
+                ->with('customer')
+                ->lockForUpdate()
+                ->findOrFail($invoice->id);
 
-        // Hubungkan ke opsi penerimaan QRIS jika ada
-        if (Schema::hasColumn('invoices', 'received_via_payment_receipt_option_id') && Schema::hasTable('payment_receipt_options')) {
-            $qrisOption = PaymentReceiptOption::query()
-                ->where('is_active', true)
-                ->where('name', 'like', '%qris%')
-                ->first();
-            if ($qrisOption) {
-                $invoice->received_via_payment_receipt_option_id = $qrisOption->id;
+            if (strtolower((string) $lockedInvoice->status) === 'paid') {
+                return [
+                    'already_paid' => true,
+                    'invoice' => $lockedInvoice,
+                ];
             }
-        }
 
-        $invoice->save();
+            $lockedInvoice->status = 'paid';
+            $lockedInvoice->paid_at = $now;
+            $lockedInvoice->tolak_info = null;
+            $lockedInvoice->qris_payment_time = $now;
+            $lockedInvoice->qris_sender = $senderName;
+            $lockedInvoice->qris_transaction_number = $refCode;
+            if (Schema::hasColumn('invoices', 'include_in_mutation')) {
+                $lockedInvoice->include_in_mutation = true;
+            }
+            if (Schema::hasColumn('invoices', 'payment_receiver_user_id')) {
+                $lockedInvoice->payment_receiver_user_id = $defaultFinanceId;
+            }
+
+            // Hubungkan ke opsi penerimaan QRIS jika ada
+            if (Schema::hasColumn('invoices', 'received_via_payment_receipt_option_id') && Schema::hasTable('payment_receipt_options')) {
+                $qrisOption = PaymentReceiptOption::query()
+                    ->where('is_active', true)
+                    ->where('name', 'like', '%qris%')
+                    ->first();
+                if ($qrisOption) {
+                    $lockedInvoice->received_via_payment_receipt_option_id = $qrisOption->id;
+                }
+            }
+
+            $lockedInvoice->save();
+
+            return [
+                'already_paid' => false,
+                'invoice' => $lockedInvoice,
+            ];
+        });
+
+        $invoice = $txResult['invoice'];
+        if ($txResult['already_paid']) {
+            return [
+                'invoice_id' => $invoice->id,
+                'amount' => $amount,
+                'ref_code' => $invoice->qris_transaction_number ?: $refCode,
+                'already_paid' => true,
+                'isolation_restored' => false,
+                'unisolir_result' => [],
+                'whatsapp_sent' => false,
+                'settled_at' => optional($invoice->paid_at)->toIso8601String() ?: $now->toIso8601String(),
+            ];
+        }
 
         // 2. Pulihkan Layanan & Cabut Isolir jika pelanggan terisolir
         $customer = $invoice->customer;
@@ -1107,36 +1141,18 @@ class QrisWebhookService
      */
     protected function sendPaymentConfirmationWhatsApp(Customer $customer, Invoice $invoice, int|float $amount, string $refCode): bool
     {
-        $phone = trim((string) $customer->phone);
-        if ($phone === '') {
-            return false;
-        }
+        $result = app(PaymentConfirmationNotificationService::class)->sendForPaidInvoice(
+            $customer,
+            $invoice,
+            'qris_webhook_payment_confirm',
+            [
+                'amount' => (float) $amount,
+                'ref_code' => $refCode,
+                'is_auto' => true,
+            ]
+        );
 
-        // Pesan konfirmasi resmi terpadu dan konsisten (sama persis dengan konfirmasi tagihan utama)
-        $message = $this->billingMessageTemplateService->buildPaymentConfirmationMessage($customer, true);
-
-        try {
-            $response = app(WhatsAppGatewayService::class)->sendBulk([[
-                'phone' => $phone,
-                'name' => (string) ($customer->name ?? 'Pelanggan'),
-            ]], $message, 0, 25);
-
-            $json = $response->json();
-            $success = (bool) ($json['success'] ?? false);
-
-            NotificationLog::create([
-                'customer_id' => $customer->id,
-                'phone' => $phone,
-                'message' => $message,
-                'notice_id' => null,
-                'status' => $success ? 'sent' : 'failed',
-            ]);
-
-            return $success;
-        } catch (\Throwable $e) {
-            Log::warning('DynamicQris sendPaymentConfirmationWhatsApp warning: ' . $e->getMessage());
-            return false;
-        }
+        return (bool) ($result['sent'] ?? false);
     }
 
     /**

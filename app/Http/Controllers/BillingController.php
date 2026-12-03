@@ -160,25 +160,30 @@ class BillingController extends Controller
 
 
         $responseMessage = 'Konfirmasi pembayaran berhasil dikirim.';
+        $wasAlreadyPaid = strtolower((string) $invoice->status) === 'paid';
 
         // Jika admin (dari dashboard) konfirmasi, bisa kapan saja
         if ($this->canCurrentUserConfirmPayments()) {
             $invoice->status = 'paid';
-            $invoice->paid_at = now();
+            $invoice->paid_at = $wasAlreadyPaid && $invoice->paid_at ? $invoice->paid_at : now();
             $invoice->tolak_info = null; // reset info tolak jika sudah dikonfirmasi
             if (Schema::hasColumn('invoices', 'include_in_mutation')) {
                 $invoice->include_in_mutation = true;
             }
-            if (Schema::hasColumn('invoices', 'payment_receiver_user_id')) {
+            if (Schema::hasColumn('invoices', 'payment_receiver_user_id') && !$wasAlreadyPaid) {
                 $defaultCompanyFinanceId = $this->paymentReceiverService->defaultCompanyFinanceReceiverId();
                 $invoice->payment_receiver_user_id = $defaultCompanyFinanceId ?: Auth::id();
             }
 
             try {
-                $confirmationResult = $this->applyConfirmedPaymentEffects($invoice, now());
-                $responseMessage = $confirmationResult['isolation_restored']
-                    ? 'Pembayaran berhasil dikonfirmasi dan status isolir pelanggan dicabut.'
-                    : 'Pembayaran berhasil dikonfirmasi.';
+                if ($wasAlreadyPaid) {
+                    $responseMessage = 'Pembayaran sudah berstatus lunas sebelumnya.';
+                } else {
+                    $confirmationResult = $this->applyConfirmedPaymentEffects($invoice, now());
+                    $responseMessage = $confirmationResult['isolation_restored']
+                        ? 'Pembayaran berhasil dikonfirmasi dan status isolir pelanggan dicabut.'
+                        : 'Pembayaran berhasil dikonfirmasi.';
+                }
             } catch (\Throwable $e) {
                 Log::error('Failed to finalize admin payment confirmation', [
                     'invoice_id' => $invoice->id,
@@ -207,7 +212,9 @@ class BillingController extends Controller
         $invoice->save();
         $this->ledgerService->syncInvoicePayment($invoice, Auth::id());
         $this->appendPaymentProofAttributes($invoice);
-        $this->sendAutoPaymentConfirmationIfEligible($invoice);
+        if (!$wasAlreadyPaid) {
+            $this->sendAutoPaymentConfirmationIfEligible($invoice);
+        }
 
         // Pipe into Payment Verification AI pipeline
         if ($invoice->status !== 'paid' && $invoice->bukti_pembayaran) {
@@ -954,7 +961,13 @@ class BillingController extends Controller
                     return [true, null];
                 }
             }
-        } catch (\Throwable $e) {}
+        } catch (\Throwable $e) {
+            $errLower = strtolower($e->getMessage());
+            // Jika timeout setelah request diterima gateway, jangan fallback kirim ulang via /send-bulk agar tidak ganda
+            if (str_contains($errLower, 'timed out') || str_contains($errLower, 'timeout')) {
+                return [false, 'Gateway timeout: ' . $e->getMessage()];
+            }
+        }
 
         // 2. Fallback coba /send-bulk
         try {
@@ -1027,19 +1040,11 @@ class BillingController extends Controller
             return;
         }
 
-        $message = $this->billingMessageTemplateService->buildPaymentConfirmationMessage($customer, true);
-
-        [$success, $error] = $this->sendInvoiceViaWhatsAppGateway($customer, $message);
-        $this->logBillingNotification(
-            $customer->id,
-            $customer->phone,
-            $message,
-            $success ? 'sent' : 'failed',
-            $error,
+        app(\App\Services\PaymentConfirmationNotificationService::class)->sendForPaidInvoice(
+            $customer,
+            $invoice,
+            'billing_auto_payment_confirm',
             [
-                'type' => 'billing_auto_payment_confirm',
-                'invoice_id' => $invoice->id,
-                'invoice_link' => $invoice->invoice_link,
                 'is_auto' => true,
             ]
         );

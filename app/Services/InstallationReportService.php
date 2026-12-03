@@ -14,7 +14,9 @@ class InstallationReportService
 {
     public function __construct(
         private CustomerInstallationCostSnapshotService $snapshotService,
+        private ?RegionLabelNormalizer $regionNormalizer = null,
     ) {
+        $this->regionNormalizer ??= app(RegionLabelNormalizer::class);
     }
 
     public function build(array $filters = []): array
@@ -439,9 +441,6 @@ class InstallationReportService
 
     private function regionLabel(Customer $customer): string
     {
-        return $customer->dusun?->name
-            ?: ($customer->desa?->name
-                ?: ($customer->kecamatan?->name
-                    ?: ($customer->area_code ?: ($customer->address ?: 'Tidak Terdata'))));
+        return $this->regionNormalizer->resolveLabel($customer);
     }
 }

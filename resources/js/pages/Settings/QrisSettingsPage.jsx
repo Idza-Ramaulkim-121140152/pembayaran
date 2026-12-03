@@ -356,7 +356,7 @@ export default function QrisSettingsPage() {
             setManualConfirmAmount('');
             setManualConfirmSender('');
             setManualConfirmRef('');
-            await fetchSettings();
+            await loadSettings();
         } catch (err) {
             setManualConfirmFeedback({
                 type: 'error',

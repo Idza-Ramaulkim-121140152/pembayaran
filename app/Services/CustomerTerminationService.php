@@ -351,10 +351,7 @@ class CustomerTerminationService
 
     private function regionLabel(Customer $customer): string
     {
-        return $customer->dusun?->name
-            ?: $customer->desa?->name
-            ?: $customer->kecamatan?->name
-            ?: ($customer->area_code ?: ($customer->address ?: 'Tidak Terdata'));
+        return app(RegionLabelNormalizer::class)->resolveLabel($customer);
     }
 
     private function absolutePublicUrl(string $url): string

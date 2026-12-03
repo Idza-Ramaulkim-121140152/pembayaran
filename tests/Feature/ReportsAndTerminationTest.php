@@ -793,4 +793,180 @@ class ReportsAndTerminationTest extends TestCase
         $this->assertSame($pricing->id, InstallationPricing::query()->firstOrFail()->id);
         $this->assertSame(1800.0, (float) InstallationPricing::query()->firstOrFail()->cable_price_per_meter);
     }
+
+    public function test_monthly_report_consolidates_duplicate_regions_codes_and_compound_addresses(): void
+    {
+        $user = User::factory()->create(['role' => User::ROLE_FINANCE]);
+        $package = Package::create([
+            'name' => 'Gold 200K',
+            'speed' => '20Mbps',
+            'price' => 200000,
+            'is_active' => true,
+            'sort_order' => 1,
+        ]);
+
+        $kecamatan = \App\Models\MasterWilayahKecamatan::create([
+            'name' => 'Kalianda',
+            'code' => 'KAL',
+        ]);
+        $desaTamanAgung = \App\Models\MasterWilayahDesa::create([
+            'kecamatan_id' => $kecamatan->id,
+            'name' => 'Taman Agung',
+            'code' => 'TAM',
+        ]);
+        $desaMerak = \App\Models\MasterWilayahDesa::create([
+            'kecamatan_id' => $kecamatan->id,
+            'name' => 'Merak Belantung',
+            'code' => 'MRK',
+        ]);
+        $dusunCintasari = \App\Models\MasterWilayahDusun::create([
+            'desa_id' => $desaTamanAgung->id,
+            'name' => 'Cintasari',
+            'code' => 'CNS',
+        ]);
+        $dusunKebunSelatan = \App\Models\MasterWilayahDusun::create([
+            'desa_id' => $desaTamanAgung->id,
+            'name' => 'Kebun Agung Selatan',
+            'code' => 'KBS',
+        ]);
+        \App\Models\MasterWilayahDusun::create([
+            'desa_id' => $desaMerak->id,
+            'name' => 'Lebak Rejo',
+            'code' => 'LBR',
+        ]);
+
+        // 1. Pelanggan dengan relasi dusun_id Cintasari
+        $c1 = Customer::create([
+            'name' => 'Pelanggan Cintasari Dusun',
+            'phone' => '081200000001',
+            'kecamatan_id' => $kecamatan->id,
+            'desa_id' => $desaTamanAgung->id,
+            'dusun_id' => $dusunCintasari->id,
+            'package_id' => $package->id,
+            'due_date' => '2026-11-10',
+            'is_active' => true,
+        ]);
+
+        // 2. Pelanggan lama hanya punya area_code CNS tanpa dusun_id
+        $c2 = Customer::create([
+            'name' => 'Pelanggan CNS Code',
+            'phone' => '081200000002',
+            'area_code' => 'CNS',
+            'package_id' => $package->id,
+            'due_date' => '2026-11-10',
+            'is_active' => true,
+        ]);
+
+        // 3. Pelanggan lama alamat "Cintasari, Taman Agung"
+        $c3 = Customer::create([
+            'name' => 'Pelanggan Cintasari Koma',
+            'phone' => '081200000003',
+            'address' => 'Cintasari, Taman Agung',
+            'package_id' => $package->id,
+            'due_date' => '2026-11-10',
+            'is_active' => true,
+        ]);
+
+        // 4. Pelanggan lama alamat "Cinta Sari" (spasi)
+        $c4 = Customer::create([
+            'name' => 'Pelanggan Cinta Sari Spasi',
+            'phone' => '081200000004',
+            'address' => 'Cinta Sari',
+            'package_id' => $package->id,
+            'due_date' => '2026-11-10',
+            'is_active' => true,
+        ]);
+
+        // 5. Pelanggan kode LBR -> harus terpetakan ke "Lebak Rejo"
+        $c5 = Customer::create([
+            'name' => 'Pelanggan LBR',
+            'phone' => '081200000005',
+            'area_code' => 'LBR',
+            'package_id' => $package->id,
+            'due_date' => '2026-11-10',
+            'is_active' => true,
+        ]);
+
+        // 6. Pelanggan alamat "taman agung" huruf kecil vs Desa Taman Agung
+        $c6 = Customer::create([
+            'name' => 'Pelanggan Taman Agung Lower',
+            'phone' => '081200000006',
+            'address' => 'taman agung',
+            'package_id' => $package->id,
+            'due_date' => '2026-11-10',
+            'is_active' => true,
+        ]);
+        $c7 = Customer::create([
+            'name' => 'Pelanggan Taman Agung Relasi',
+            'phone' => '081200000007',
+            'desa_id' => $desaTamanAgung->id,
+            'package_id' => $package->id,
+            'due_date' => '2026-11-10',
+            'is_active' => true,
+        ]);
+
+        // 7. Kebun Agung Selatan vs "Kebun Agung Selatan, Taman Agung"
+        $c8 = Customer::create([
+            'name' => 'Pelanggan KBS Dusun',
+            'phone' => '081200000008',
+            'dusun_id' => $dusunKebunSelatan->id,
+            'package_id' => $package->id,
+            'due_date' => '2026-11-10',
+            'is_active' => true,
+        ]);
+        $c9 = Customer::create([
+            'name' => 'Pelanggan KBS Koma',
+            'phone' => '081200000009',
+            'address' => 'Kebun Agung Selatan, Taman Agung',
+            'package_id' => $package->id,
+            'due_date' => '2026-11-10',
+            'is_active' => true,
+        ]);
+
+        foreach ([$c1, $c2, $c3, $c4, $c5, $c6, $c7, $c8, $c9] as $idx => $cust) {
+            Invoice::create([
+                'customer_id' => $cust->id,
+                'invoice_date' => '2026-11-01',
+                'due_date' => '2026-11-10',
+                'amount' => 200000,
+                'status' => 'paid',
+                'paid_at' => '2026-11-05 10:00:00',
+                'invoice_link' => 'inv-region-dedup-' . ($idx + 1),
+            ]);
+        }
+
+        // Invoice tunggakan untuk pelanggan "taman agung" huruf kecil -> label harus rapi "Taman Agung"
+        Invoice::create([
+            'customer_id' => $c6->id,
+            'invoice_date' => '2026-11-01',
+            'due_date' => '2026-11-10',
+            'amount' => 750000,
+            'status' => 'unpaid',
+            'invoice_link' => 'inv-region-overdue-ta',
+        ]);
+
+        $response = $this->actingAs($user)
+            ->getJson('/api/reports/summary?month=2026-11')
+            ->assertOk();
+
+        $regions = collect($response->json('data.payments_by_region'))->keyBy('label');
+
+        $this->assertCount(4, $regions);
+        $this->assertSame(4, $regions['Cintasari']['count']);
+        $this->assertEquals(800000, $regions['Cintasari']['total']);
+        $this->assertSame(2, $regions['Kebun Agung Selatan']['count']);
+        $this->assertEquals(400000, $regions['Kebun Agung Selatan']['total']);
+        $this->assertSame(2, $regions['Taman Agung']['count']);
+        $this->assertEquals(400000, $regions['Taman Agung']['total']);
+        $this->assertSame(1, $regions['Lebak Rejo']['count']);
+        $this->assertEquals(200000, $regions['Lebak Rejo']['total']);
+
+        $this->assertArrayNotHasKey('CNS', $regions->all());
+        $this->assertArrayNotHasKey('Cinta Sari', $regions->all());
+        $this->assertArrayNotHasKey('Cintasari, Taman Agung', $regions->all());
+        $this->assertArrayNotHasKey('LBR', $regions->all());
+        $this->assertArrayNotHasKey('taman agung', $regions->all());
+
+        $this->assertSame('Taman Agung', $response->json('data.summary.top_overdue_region.label'));
+    }
 }

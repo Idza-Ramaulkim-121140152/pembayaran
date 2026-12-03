@@ -721,7 +721,12 @@ class PaymentMatchingService
         bool $autoApplied,
         ?int $actorId = null
     ): void {
-        DB::transaction(function () use ($capture, $invoice, $score, $autoApplied, $actorId): void {
+        $wasAlreadyPaid = DB::transaction(function () use ($capture, $invoice, $score, $autoApplied, $actorId): bool {
+            $invoice = Invoice::query()
+                ->with('customer')
+                ->lockForUpdate()
+                ->findOrFail($invoice->id);
+
             $mediaPath = (string) data_get($capture->meta, 'media.path', '');
             $paidDate = $capture->paid_date ? Carbon::parse($capture->paid_date) : now();
             $paidTime = (string) data_get($capture->meta, 'analysis.paid_time', now()->format('H:i:s'));
@@ -878,18 +883,20 @@ class PaymentMatchingService
                 );
             }
 
-            // Dispatch customer payment confirmation HANYA jika tagihan memang baru pertama kali dilunasi oleh bukti ini
-            if (!$wasAlreadyPaid) {
-                try {
-                    app(\App\Services\PaymentCaptureNotificationService::class)->notifyAutoApproved($capture->fresh(['customer', 'invoice']));
-                } catch (\Throwable $notifEx) {
-                    \Illuminate\Support\Facades\Log::warning('Payment capture notification failed', [
-                        'capture_id' => $capture->id,
-                        'error' => $notifEx->getMessage(),
-                    ]);
-                }
-            }
+            return $wasAlreadyPaid;
         });
+
+        // Dispatch customer payment confirmation HANYA jika tagihan memang baru pertama kali dilunasi oleh bukti ini
+        if (!$wasAlreadyPaid) {
+            try {
+                app(\App\Services\PaymentCaptureNotificationService::class)->notifyAutoApproved($capture->fresh(['customer', 'invoice']));
+            } catch (\Throwable $notifEx) {
+                \Illuminate\Support\Facades\Log::warning('Payment capture notification failed', [
+                    'capture_id' => $capture->id,
+                    'error' => $notifEx->getMessage(),
+                ]);
+            }
+        }
     }
 
     public function autoConfirmations(array $filters = [], int $perPage = 25)

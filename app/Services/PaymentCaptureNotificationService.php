@@ -77,43 +77,16 @@ class PaymentCaptureNotificationService
 
     private function sendCustomerConfirmation(Customer $customer, BillingPaymentCapture $capture): void
     {
-        $phone = trim((string) ($customer->phone ?? ''));
-        if ($phone === '') {
-            return;
-        }
+        $capture->loadMissing('invoice');
 
-        $message = $this->billingMessageTemplateService->buildPaymentConfirmationMessage($customer, true);
-
-        try {
-            $response = app(WhatsAppGatewayService::class)->sendBulk([[
-                'phone' => $phone,
-                'name' => (string) ($customer->name ?? 'Pelanggan'),
-            ]], $message, 0, 60);
-
-            $payload = $response->json();
-            $results = is_array($payload['results'] ?? null) ? $payload['results'] : [];
-            $result = $results[0] ?? ['success' => $response->successful(), 'error' => $payload['error'] ?? null];
-
-            NotificationLog::create([
-                'customer_id' => $customer->id,
-                'phone' => $phone,
-                'message' => mb_substr($message, 0, 2000),
-                'status' => ($result['success'] ?? false) ? 'sent' : 'failed',
-                'error' => $result['error'] ?? null,
-                'meta' => [
-                    'channel' => 'whatsapp',
-                    'type' => 'billing_payment_capture_customer_confirmation',
-                    'capture_id' => $capture->id,
-                ],
-                'sent_at' => now(),
-            ]);
-        } catch (\Throwable $exception) {
-            Log::warning('Customer payment capture confirmation failed', [
+        app(PaymentConfirmationNotificationService::class)->sendForPaidInvoice(
+            $customer,
+            $capture->invoice,
+            'billing_payment_capture_customer_confirmation',
+            [
                 'capture_id' => $capture->id,
-                'customer_id' => $customer->id,
-                'error' => $exception->getMessage(),
-            ]);
-        }
+            ]
+        );
     }
 
     private function buildAdminReviewMessage(BillingPaymentCapture $capture): string
