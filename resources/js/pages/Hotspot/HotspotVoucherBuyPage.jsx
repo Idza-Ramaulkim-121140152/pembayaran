@@ -8,6 +8,8 @@ import {
     Copy,
     Download,
     Gauge,
+    LocateFixed,
+    MapPin,
     MessageCircle,
     QrCode,
     RefreshCw,
@@ -50,6 +52,8 @@ export default function HotspotVoucherBuyPage() {
     const [activeOrder, setActiveOrder] = useState(null);
     const [checkingStatus, setCheckingStatus] = useState(false);
     const [copiedField, setCopiedField] = useState('');
+    const [buyerCoords, setBuyerCoords] = useState(null);
+    const [locationStatus, setLocationStatus] = useState('idle'); // 'idle' | 'locating' | 'granted' | 'denied' | 'unavailable'
     const autoLoginFormRef = useRef(null);
 
     const selectedPackage = useMemo(
@@ -102,9 +106,43 @@ export default function HotspotVoucherBuyPage() {
         }
     }, []);
 
+    const requestBuyerLocation = useCallback((timeoutMs = 7000) => {
+        if (typeof navigator === 'undefined' || !navigator.geolocation) {
+            setLocationStatus('unavailable');
+            return Promise.resolve(null);
+        }
+
+        setLocationStatus('locating');
+        return new Promise((resolve) => {
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    const coords = {
+                        latitude: Number(pos.coords.latitude),
+                        longitude: Number(pos.coords.longitude),
+                        accuracy: pos.coords.accuracy ? Math.round(pos.coords.accuracy) : null,
+                    };
+                    setBuyerCoords(coords);
+                    setLocationStatus('granted');
+                    resolve(coords);
+                },
+                () => {
+                    setLocationStatus('denied');
+                    resolve(null);
+                },
+                { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 60000 }
+            );
+        });
+    }, []);
+
     useEffect(() => {
         loadPackages();
     }, [loadPackages]);
+
+    useEffect(() => {
+        if (!routeOrderCode && !buyerCoords && locationStatus === 'idle') {
+            requestBuyerLocation(7000);
+        }
+    }, [routeOrderCode, buyerCoords, locationStatus, requestBuyerLocation]);
 
     useEffect(() => {
         if (routeOrderCode) {
@@ -149,6 +187,14 @@ export default function HotspotVoucherBuyPage() {
 
         try {
             setSubmitting(true);
+            let coordsToSend = buyerCoords;
+            let statusToSend = locationStatus;
+
+            if (!coordsToSend && locationStatus !== 'denied' && locationStatus !== 'unavailable') {
+                coordsToSend = await requestBuyerLocation(3500);
+                statusToSend = coordsToSend ? 'granted' : 'denied';
+            }
+
             const res = await fetch('/api/hotspot/orders', {
                 method: 'POST',
                 headers: {
@@ -162,6 +208,10 @@ export default function HotspotVoucherBuyPage() {
                     mac_address: mikrotikMac || null,
                     ip_address: mikrotikIp || null,
                     login_url: mikrotikLoginUrl || null,
+                    buyer_latitude: coordsToSend?.latitude ?? null,
+                    buyer_longitude: coordsToSend?.longitude ?? null,
+                    buyer_location_accuracy: coordsToSend?.accuracy ?? null,
+                    buyer_location_status: statusToSend || null,
                 }),
             });
             const data = await res.json();
@@ -555,6 +605,50 @@ export default function HotspotVoucherBuyPage() {
                                     placeholder="Contoh: Budi"
                                     className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 text-sm outline-none"
                                 />
+                            </div>
+
+                            {/* Buyer GPS Location Indicator */}
+                            <div className={`rounded-xl border p-3 text-xs flex items-center justify-between gap-2 ${
+                                buyerCoords
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                    : locationStatus === 'denied'
+                                        ? 'bg-amber-50 border-amber-200 text-amber-800'
+                                        : 'bg-slate-50 border-slate-200 text-slate-600'
+                            }`}>
+                                <div className="flex items-start gap-2">
+                                    <MapPin className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                        buyerCoords ? 'text-emerald-600' : locationStatus === 'denied' ? 'text-amber-600' : 'text-slate-400'
+                                    }`} />
+                                    <div>
+                                        {buyerCoords ? (
+                                            <>
+                                                <p className="font-semibold">Titik lokasi pembelian terdeteksi</p>
+                                                <p className="text-[11px] opacity-85">
+                                                    {buyerCoords.latitude.toFixed(5)}, {buyerCoords.longitude.toFixed(5)}
+                                                    {buyerCoords.accuracy ? ` (±${buyerCoords.accuracy} m)` : ''}
+                                                </p>
+                                            </>
+                                        ) : locationStatus === 'locating' ? (
+                                            <p className="font-medium">Meminta izin titik lokasi pembelian...</p>
+                                        ) : locationStatus === 'denied' ? (
+                                            <>
+                                                <p className="font-semibold">Izin lokasi belum aktif</p>
+                                                <p className="text-[11px] opacity-85">Aktifkan GPS / izin lokasi agar titik WiFi pembelian tercatat.</p>
+                                            </>
+                                        ) : (
+                                            <p className="font-medium">Deteksi titik lokasi pembelian otomatis</p>
+                                        )}
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => requestBuyerLocation(7000)}
+                                    disabled={locationStatus === 'locating'}
+                                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-current/20 font-semibold text-[11px] hover:bg-slate-50 disabled:opacity-50"
+                                >
+                                    <LocateFixed className={`w-3.5 h-3.5 ${locationStatus === 'locating' ? 'animate-spin' : ''}`} />
+                                    {buyerCoords ? 'Perbarui' : 'Ambil Lokasi'}
+                                </button>
                             </div>
                         </div>
 

@@ -39,6 +39,7 @@ class PayrollController extends Controller
      */
     public function index(Request $request)
     {
+        $selectedPeriod = $this->normalizePeriodKey($request->query('period'));
         $hasAtasNamaColumn = Schema::hasColumn('payroll_members', 'atas_nama_rekening');
 
         $selectColumns = [
@@ -63,6 +64,14 @@ class PayrollController extends Controller
             $memberQuery->with('allowances');
         }
 
+        $paymentsByMember = Schema::hasTable('payroll_member_payments')
+            ? PayrollMemberPayment::query()
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->get()
+                ->groupBy('payroll_member_id')
+            : collect();
+
         $unpaidSummary = $memberQuery
             ->selectRaw('COALESCE((
                 SELECT SUM(ppm.bagian) FROM payroll_project_members ppm WHERE ppm.payroll_member_id = payroll_members.id
@@ -77,14 +86,19 @@ class PayrollController extends Controller
             ), 0) as total_unpaid')
             ->orderByDesc('total_unpaid')
             ->get()
-            ->map(function (PayrollMember $member) {
+            ->map(function (PayrollMember $member) use ($paymentsByMember, $selectedPeriod) {
                 $loanContext = $this->resolvePayrollBorrowerContext($member);
+                $periodSummary = $this->buildMemberPeriodSummaries(
+                    $paymentsByMember->get($member->id, collect()),
+                    $selectedPeriod
+                );
 
                 return [
                     ...$member->toArray(),
                     ...$member->getAllowanceSummaryAttributes(),
                     'borrower'             => $loanContext['borrower'],
                     'borrower_outstanding' => $loanContext['outstanding'],
+                    ...$periodSummary,
                 ];
             });
 
@@ -100,6 +114,8 @@ class PayrollController extends Controller
         $projects = $query->get();
 
         return response()->json([
+            'selected_period' => $selectedPeriod,
+            'selected_period_label' => $this->formatPeriodLabel($selectedPeriod),
             'unpaid_summary' => $unpaidSummary,
             'projects' => $projects,
         ]);
@@ -462,6 +478,7 @@ class PayrollController extends Controller
         $validated = $request->validate([
             'nominal' => 'required|numeric|min:1',
             'catatan' => 'nullable|string|max:255',
+            'salary_period' => ['nullable', 'string', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'loan_handling' => 'nullable|in:cash,deduct_loan',
             'loan_deduction_amount' => 'nullable|numeric|min:0',
             'payment_method' => 'nullable|in:transfer,cash',
@@ -598,20 +615,28 @@ class PayrollController extends Controller
 
                 $cashPaidAmount = max(0, $nominal - $loanDeductionAmount);
 
+                $resolvedSalaryPeriod = $this->deriveSalaryPeriod(
+                    $validated['salary_period'] ?? null,
+                    $attendanceFull['period_start'] ?? null,
+                    $attendanceFull['period_end'] ?? null,
+                    $validated['catatan'] ?? null,
+                    now()
+                );
+
                 $salaryBreakdown = $member->calculateSalaryBreakdown((int) ($attendanceFull['total_present'] ?? 0));
                 $allowanceSnapshot = array_merge($salaryBreakdown, [
+                    'salary_period' => $resolvedSalaryPeriod,
                     'attendance_period_start' => $attendanceFull['period_start'],
                     'attendance_period_end' => $attendanceFull['period_end'],
                     'paid_nominal' => $nominal,
                 ]);
 
-                $previousPaidInPeriod = (float) PayrollMemberPayment::query()
-                    ->where('payroll_member_id', $memberId)
-                    ->whereBetween('created_at', [
-                        Carbon::parse($attendanceFull['period_start'])->startOfDay(),
-                        Carbon::parse($attendanceFull['period_end'])->endOfDay(),
-                    ])
-                    ->sum('nominal');
+                $previousPaidInPeriod = $this->sumPaidForSalaryPeriodOrDates(
+                    $memberId,
+                    $resolvedSalaryPeriod,
+                    $attendanceFull['period_start'] ?? null,
+                    $attendanceFull['period_end'] ?? null
+                );
 
                 $memberUpdates = [];
                 $shouldSaveBank = (bool) ($validated['save_bank_to_member'] ?? true);
@@ -644,6 +669,9 @@ class PayrollController extends Controller
                     'cash_paid_amount' => $cashPaidAmount,
                     'borrower_id' => $borrower?->id,
                 ];
+                if (Schema::hasColumn('payroll_member_payments', 'salary_period')) {
+                    $paymentAttributes['salary_period'] = $resolvedSalaryPeriod;
+                }
 
                 if (Schema::hasColumn('payroll_member_payments', 'payment_method')) {
                     $paymentAttributes['payment_method'] = $paymentMethod;
@@ -735,6 +763,7 @@ class PayrollController extends Controller
         $payments = \App\Models\PayrollMemberPayment::where('payroll_member_id', $memberId)
             ->with('borrower:id,name')
             ->orderByDesc('created_at')
+            ->orderByDesc('id')
             ->get();
 
         $attendanceSummary = $this->attendanceService->getEmployeePayrollAttendanceSummary(
@@ -744,21 +773,46 @@ class PayrollController extends Controller
         );
 
         $salaryBreakdown = $member->calculateSalaryBreakdown((int) ($attendanceSummary['total_present'] ?? 0));
+        $requestedPeriod = $request->query('salary_period')
+            ? $this->normalizePeriodKey($request->query('salary_period'))
+            : $this->deriveSalaryPeriod(
+                null,
+                $attendanceSummary['period_start'] ?? null,
+                $attendanceSummary['period_end'] ?? null,
+                null,
+                now()
+            );
 
-        $alreadyPaidInPeriod = (float) PayrollMemberPayment::query()
-            ->where('payroll_member_id', $memberId)
-            ->whereBetween('created_at', [
-                Carbon::parse($attendanceSummary['period_start'])->startOfDay(),
-                Carbon::parse($attendanceSummary['period_end'])->endOfDay(),
-            ])
-            ->sum('nominal');
+        $periodSummary = $this->buildMemberPeriodSummaries($payments, $requestedPeriod);
+        $alreadyPaidInPeriod = $this->sumPaidForSalaryPeriodOrDates(
+            $memberId,
+            $requestedPeriod,
+            $attendanceSummary['period_start'] ?? null,
+            $attendanceSummary['period_end'] ?? null,
+            $payments
+        );
+
+        $enrichedPayments = $payments->map(function (PayrollMemberPayment $payment): array {
+            $period = $this->resolvePaymentSalaryPeriod($payment);
+
+            return [
+                ...$payment->toArray(),
+                'resolved_period' => $period,
+                'resolved_period_label' => $this->formatPeriodLabel($period),
+                'resolved_period_short_label' => $this->formatShortPeriodLabel($period),
+            ];
+        })->values();
 
         return response()->json([
             'member' => [
                 ...$member->toArray(),
                 ...$member->getAllowanceSummaryAttributes(),
             ],
-            'payments' => $payments,
+            'payments' => $enrichedPayments,
+            'paid_periods' => $periodSummary['paid_periods'],
+            'latest_paid_period' => $periodSummary['latest_paid_period'],
+            'selected_period' => $requestedPeriod,
+            'selected_period_label' => $periodSummary['selected_period_label'],
             'loan_context' => $this->resolvePayrollBorrowerContext($member),
             'attendance_summary' => $attendanceSummary,
             'salary_breakdown' => $salaryBreakdown,
@@ -833,5 +887,192 @@ class PayrollController extends Controller
             ],
             'outstanding' => $this->borrowerLoanService->outstandingForBorrower($borrower),
         ];
+    }
+
+    private function normalizePeriodKey(?string $period): string
+    {
+        $clean = trim((string) $period);
+        if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $clean)) {
+            return $clean;
+        }
+
+        return Carbon::now('Asia/Jakarta')->format('Y-m');
+    }
+
+    private function deriveSalaryPeriod(
+        ?string $explicitPeriod,
+        ?string $attendanceStart,
+        ?string $attendanceEnd,
+        ?string $catatan,
+        ?Carbon $createdAt = null
+    ): string {
+        $cleanExplicit = trim((string) $explicitPeriod);
+        if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $cleanExplicit)) {
+            return $cleanExplicit;
+        }
+
+        $fromNote = $this->extractPeriodFromText($catatan);
+        if ($fromNote !== null) {
+            return $fromNote;
+        }
+
+        if ($attendanceStart && $attendanceEnd) {
+            try {
+                $start = Carbon::parse($attendanceStart, 'Asia/Jakarta')->startOfDay();
+                $end = Carbon::parse($attendanceEnd, 'Asia/Jakarta')->startOfDay();
+                if ($end->lt($start)) {
+                    [$start, $end] = [$end, $start];
+                }
+                $mid = $start->copy()->addDays(intdiv($start->diffInDays($end), 2));
+
+                return $mid->format('Y-m');
+            } catch (\Throwable) {
+                // Fallback ke tanggal transaksi
+            }
+        }
+
+        return ($createdAt ? $createdAt->copy() : Carbon::now())
+            ->setTimezone('Asia/Jakarta')
+            ->format('Y-m');
+    }
+
+    private function resolvePaymentSalaryPeriod(PayrollMemberPayment $payment): string
+    {
+        $direct = trim((string) ($payment->salary_period ?? ''));
+        if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $direct)) {
+            return $direct;
+        }
+
+        $fromSnapshot = trim((string) data_get($payment->allowance_breakdown, 'salary_period', ''));
+        if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $fromSnapshot)) {
+            return $fromSnapshot;
+        }
+
+        $periodStart = data_get($payment->attendance_summary, 'period_start')
+            ?? data_get($payment->allowance_breakdown, 'attendance_period_start');
+        $periodEnd = data_get($payment->attendance_summary, 'period_end')
+            ?? data_get($payment->allowance_breakdown, 'attendance_period_end');
+
+        return $this->deriveSalaryPeriod(null, $periodStart, $periodEnd, $payment->catatan, $payment->created_at);
+    }
+
+    private function extractPeriodFromText(?string $text): ?string
+    {
+        $clean = mb_strtolower(trim((string) $text), 'UTF-8');
+        if ($clean === '') {
+            return null;
+        }
+
+        $monthMap = [
+            'januari' => '01', 'january' => '01', 'jan' => '01',
+            'februari' => '02', 'february' => '02', 'feb' => '02',
+            'maret' => '03', 'march' => '03', 'mar' => '03',
+            'april' => '04', 'apr' => '04',
+            'mei' => '05', 'may' => '05',
+            'juni' => '06', 'june' => '06', 'jun' => '06',
+            'juli' => '07', 'july' => '07', 'jul' => '07',
+            'agustus' => '08', 'august' => '08', 'agu' => '08', 'agt' => '08', 'aug' => '08',
+            'september' => '09', 'sep' => '09', 'sept' => '09',
+            'oktober' => '10', 'october' => '10', 'okt' => '10', 'oct' => '10',
+            'november' => '11', 'nov' => '11', 'nopember' => '11', 'nop' => '11',
+            'desember' => '12', 'december' => '12', 'des' => '12', 'dec' => '12',
+        ];
+
+        $pattern = '/\b(' . implode('|', array_keys($monthMap)) . ')\s+(\d{4})\b/i';
+        if (preg_match($pattern, $clean, $matches)) {
+            $month = $monthMap[strtolower($matches[1])] ?? null;
+            $year = $matches[2] ?? null;
+            if ($month && $year) {
+                return "{$year}-{$month}";
+            }
+        }
+
+        return null;
+    }
+
+    private function sumPaidForSalaryPeriodOrDates(
+        int|string $memberId,
+        string $salaryPeriod,
+        ?string $periodStart,
+        ?string $periodEnd,
+        $prefetchedPayments = null
+    ): float {
+        $payments = $prefetchedPayments ?? PayrollMemberPayment::query()
+            ->where('payroll_member_id', $memberId)
+            ->get();
+
+        $startBound = $periodStart ? Carbon::parse($periodStart)->startOfDay() : null;
+        $endBound = $periodEnd ? Carbon::parse($periodEnd)->endOfDay() : null;
+
+        return (float) $payments->filter(function (PayrollMemberPayment $payment) use ($salaryPeriod, $startBound, $endBound): bool {
+            if ($this->resolvePaymentSalaryPeriod($payment) === $salaryPeriod) {
+                return true;
+            }
+
+            if ($startBound && $endBound && $payment->created_at) {
+                return $payment->created_at->betweenIncluded($startBound, $endBound);
+            }
+
+            return false;
+        })->sum('nominal');
+    }
+
+    /**
+     * @param \Illuminate\Support\Collection<int, PayrollMemberPayment> $payments
+     * @return array<string, mixed>
+     */
+    private function buildMemberPeriodSummaries($payments, string $selectedPeriod): array
+    {
+        $grouped = collect($payments)->groupBy(fn (PayrollMemberPayment $payment) => $this->resolvePaymentSalaryPeriod($payment));
+
+        $paidPeriods = $grouped->map(function ($rows, string $periodKey): array {
+            $latest = $rows->sortByDesc(fn (PayrollMemberPayment $p) => sprintf('%s-%010d', optional($p->created_at)->timestamp ?? 0, $p->id))->first();
+            $lastPaidAt = $latest?->created_at?->copy()?->setTimezone('Asia/Jakarta');
+
+            return [
+                'period' => $periodKey,
+                'label' => $this->formatPeriodLabel($periodKey),
+                'short_label' => $this->formatShortPeriodLabel($periodKey),
+                'total_nominal' => (float) $rows->sum('nominal'),
+                'total_cash_paid' => (float) $rows->sum(fn (PayrollMemberPayment $p) => (float) ($p->cash_paid_amount ?? $p->nominal)),
+                'total_loan_deduction' => (float) $rows->sum(fn (PayrollMemberPayment $p) => (float) ($p->loan_deduction_amount ?? 0)),
+                'payment_count' => $rows->count(),
+                'last_paid_at' => $lastPaidAt?->toIso8601String(),
+                'last_paid_date_label' => $lastPaidAt?->translatedFormat('d M Y'),
+            ];
+        })
+            ->sortByDesc('period')
+            ->values();
+
+        $selected = $paidPeriods->firstWhere('period', $selectedPeriod);
+
+        return [
+            'paid_periods' => $paidPeriods->all(),
+            'latest_paid_period' => $paidPeriods->first(),
+            'selected_period' => $selectedPeriod,
+            'selected_period_label' => $this->formatPeriodLabel($selectedPeriod),
+            'selected_period_paid' => (float) ($selected['total_nominal'] ?? 0),
+            'selected_period_payment_count' => (int) ($selected['payment_count'] ?? 0),
+            'selected_period_last_paid_at' => $selected['last_paid_date_label'] ?? null,
+            'is_paid_selected_period' => $selected !== null,
+        ];
+    }
+
+    private function formatPeriodLabel(string $periodKey): string
+    {
+        try {
+            return Carbon::createFromFormat('Y-m', $periodKey, 'Asia/Jakarta')->translatedFormat('F Y');
+        } catch (\Throwable) {
+            return $periodKey;
+        }
+    }
+
+    private function formatShortPeriodLabel(string $periodKey): string
+    {
+        try {
+            return Carbon::createFromFormat('Y-m', $periodKey, 'Asia/Jakarta')->translatedFormat('M Y');
+        } catch (\Throwable) {
+            return $periodKey;
+        }
     }
 }

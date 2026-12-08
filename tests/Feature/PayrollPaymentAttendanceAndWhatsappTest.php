@@ -401,4 +401,87 @@ class PayrollPaymentAttendanceAndWhatsappTest extends TestCase
                 && str_contains($message, 'Rp 2.420.000');
         });
     }
+
+    public function test_payroll_tracks_and_filters_paid_salary_periods_per_employee(): void
+    {
+        Http::fake(['*' => Http::response(['success' => true], 200)]);
+
+        $actor = User::factory()->create(['role' => User::ROLE_FINANCE]);
+
+        $paidEmployee = PayrollMember::query()->create([
+            'nama' => 'Idza Ramaulkim',
+            'tipe_gaji' => 'bulanan',
+            'gaji_pokok' => 1500000,
+            'tanggal_gajian' => 1,
+            'is_active' => true,
+        ]);
+
+        $legacyNoteEmployee = PayrollMember::query()->create([
+            'nama' => 'Kholid Rosidi',
+            'tipe_gaji' => 'bulanan',
+            'gaji_pokok' => 2100000,
+            'tanggal_gajian' => 14,
+            'is_active' => true,
+        ]);
+
+        $unpaidEmployee = PayrollMember::query()->create([
+            'nama' => 'Muhammad Soleh',
+            'tipe_gaji' => 'bulanan',
+            'gaji_pokok' => 1500000,
+            'tanggal_gajian' => 20,
+            'is_active' => true,
+        ]);
+
+        // 1. Bayar Idza dengan explicit salary_period 2026-11
+        $this->actingAs($actor)
+            ->postJson("/api/payroll/members/{$paidEmployee->id}/pay", [
+                'nominal' => 1500000,
+                'salary_period' => '2026-11',
+                'payment_method' => 'cash',
+                'send_whatsapp' => false,
+            ])
+            ->assertOk()
+            ->assertJsonPath('payment.salary_period', '2026-11');
+
+        // 2. Pembayaran lama Kholid tanpa kolom salary_period, hanya catatan "Gaji Bulanan November 2026"
+        PayrollMemberPayment::query()->create([
+            'payroll_member_id' => $legacyNoteEmployee->id,
+            'nominal' => 2100000,
+            'catatan' => 'Gaji Bulanan November 2026 - Kholid Rosidi',
+            'cash_paid_amount' => 2100000,
+        ]);
+
+        // 3. Cek ringkasan periode 2026-11 di /api/payroll?period=2026-11
+        $novSummary = $this->actingAs($actor)
+            ->getJson('/api/payroll?period=2026-11')
+            ->assertOk();
+
+        $novRows = collect($novSummary->json('unpaid_summary'))->keyBy('id');
+        $this->assertTrue($novRows[$paidEmployee->id]['is_paid_selected_period']);
+        $this->assertEquals(1500000, $novRows[$paidEmployee->id]['selected_period_paid']);
+        $this->assertSame('2026-11', $novRows[$paidEmployee->id]['paid_periods'][0]['period']);
+
+        $this->assertTrue($novRows[$legacyNoteEmployee->id]['is_paid_selected_period']);
+        $this->assertEquals(2100000, $novRows[$legacyNoteEmployee->id]['selected_period_paid']);
+
+        $this->assertFalse($novRows[$unpaidEmployee->id]['is_paid_selected_period']);
+        $this->assertEquals(0, $novRows[$unpaidEmployee->id]['selected_period_paid']);
+
+        // 4. Cek periode berbeda (2026-12) -> belum ada yang dibayar
+        $decSummary = $this->actingAs($actor)
+            ->getJson('/api/payroll?period=2026-12')
+            ->assertOk();
+
+        $decRows = collect($decSummary->json('unpaid_summary'))->keyBy('id');
+        $this->assertFalse($decRows[$paidEmployee->id]['is_paid_selected_period']);
+        $this->assertCount(1, $decRows[$paidEmployee->id]['paid_periods']);
+
+        // 5. Endpoint riwayat pembayaran pegawai menampilkan resolved_period dan paid_periods
+        $this->actingAs($actor)
+            ->getJson("/api/payroll/members/{$legacyNoteEmployee->id}/payments")
+            ->assertOk()
+            ->assertJsonPath('payments.0.resolved_period', '2026-11')
+            ->assertJsonPath('paid_periods.0.period', '2026-11')
+            ->assertJsonPath('paid_periods.0.total_nominal', 2100000);
+    }
 }

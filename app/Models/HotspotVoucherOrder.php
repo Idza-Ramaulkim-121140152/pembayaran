@@ -43,6 +43,12 @@ class HotspotVoucherOrder extends Model
         'qris_sender',
         'qris_transaction_number',
         'login_url',
+        'buyer_latitude',
+        'buyer_longitude',
+        'buyer_location_accuracy',
+        'buyer_location_label',
+        'nearest_hotspot_location_id',
+        'nearest_hotspot_distance_meters',
         'meta',
     ];
 
@@ -50,6 +56,10 @@ class HotspotVoucherOrder extends Model
         'base_amount' => 'float',
         'qris_unique_code' => 'integer',
         'qris_expected_amount' => 'float',
+        'buyer_latitude' => 'float',
+        'buyer_longitude' => 'float',
+        'buyer_location_accuracy' => 'integer',
+        'nearest_hotspot_distance_meters' => 'integer',
         'qris_expired_at' => 'datetime',
         'paid_at' => 'datetime',
         'first_login_at' => 'datetime',
@@ -62,5 +72,10 @@ class HotspotVoucherOrder extends Model
     public function package(): BelongsTo
     {
         return $this->belongsTo(HotspotVoucherPackage::class, 'package_id');
+    }
+
+    public function nearestHotspotLocation(): BelongsTo
+    {
+        return $this->belongsTo(HotspotLocation::class, 'nearest_hotspot_location_id');
     }
 }

@@ -77,6 +77,10 @@ class HotspotVoucherController extends Controller
             'mac_address' => ['nullable', 'string', 'max:40'],
             'ip_address' => ['nullable', 'string', 'max:45'],
             'login_url' => ['nullable', 'string', 'max:255'],
+            'buyer_latitude' => ['nullable', 'numeric', 'between:-90,90'],
+            'buyer_longitude' => ['nullable', 'numeric', 'between:-180,180'],
+            'buyer_location_accuracy' => ['nullable', 'numeric', 'min:0', 'max:100000'],
+            'buyer_location_status' => ['nullable', 'string', 'max:40'],
         ]);
 
         $phoneDigits = preg_replace('/\D+/', '', (string) $validated['customer_phone']) ?: '';
@@ -102,7 +106,16 @@ class HotspotVoucherController extends Controller
                 $package,
                 (string) $validated['customer_phone'],
                 $validated['customer_name'] ?? null,
-                $validated['login_url'] ?? null
+                $validated['login_url'] ?? null,
+                [
+                    'buyer_latitude' => $validated['buyer_latitude'] ?? null,
+                    'buyer_longitude' => $validated['buyer_longitude'] ?? null,
+                    'buyer_location_accuracy' => $validated['buyer_location_accuracy'] ?? null,
+                    'buyer_location_status' => $validated['buyer_location_status'] ?? null,
+                    'ip_address' => $validated['ip_address'] ?? $request->ip(),
+                    'mac_address' => $validated['mac_address'] ?? null,
+                    'user_agent' => Str::limit((string) $request->userAgent(), 250, ''),
+                ]
             );
 
             return response()->json([
@@ -211,8 +224,13 @@ class HotspotVoucherController extends Controller
             ])
             ->values();
 
+        $withRelations = ['package'];
+        if (Schema::hasTable('hotspot_locations')) {
+            $withRelations[] = 'nearestHotspotLocation';
+        }
+
         $ordersQuery = HotspotVoucherOrder::query()
-            ->with('package')
+            ->with($withRelations)
             ->when($status !== '' && $status !== 'all', fn ($q) => $q->where('status', $status))
             ->when($packageId && $packageId !== 'all', fn ($q) => $q->where('package_id', (int) $packageId))
             ->when($dateFrom !== '', fn ($q) => $q->whereDate('created_at', '>=', $dateFrom))
@@ -224,6 +242,9 @@ class HotspotVoucherController extends Controller
                         ->orWhere('voucher_code', 'like', $like)
                         ->orWhere('customer_phone', 'like', $like)
                         ->orWhere('customer_name', 'like', $like);
+                    if (Schema::hasColumn('hotspot_voucher_orders', 'buyer_location_label')) {
+                        $sub->orWhere('buyer_location_label', 'like', $like);
+                    }
                 });
             })
             ->latest('id');
@@ -285,6 +306,21 @@ class HotspotVoucherController extends Controller
                 'paid_at' => $o->paid_at?->toIso8601String(),
                 'qris_expired_at' => $o->qris_expired_at?->toIso8601String(),
                 'settled_via' => data_get($o->meta, 'settled_via', 'qris'),
+                'buyer_latitude' => $o->buyer_latitude !== null ? (float) $o->buyer_latitude : null,
+                'buyer_longitude' => $o->buyer_longitude !== null ? (float) $o->buyer_longitude : null,
+                'buyer_location_accuracy' => $o->buyer_location_accuracy !== null ? (int) $o->buyer_location_accuracy : null,
+                'buyer_location_label' => $o->buyer_location_label,
+                'nearest_hotspot_location_id' => $o->nearest_hotspot_location_id,
+                'nearest_hotspot_label' => $o->nearestHotspotLocation?->label,
+                'nearest_hotspot_distance_meters' => $o->nearest_hotspot_distance_meters !== null ? (int) $o->nearest_hotspot_distance_meters : null,
+                'nearest_hotspot_distance_label' => $this->voucherService->formatDistanceMeters(
+                    $o->nearest_hotspot_distance_meters !== null ? (int) $o->nearest_hotspot_distance_meters : null
+                ),
+                'buyer_location_status' => data_get($o->meta, 'location_status'),
+                'buyer_ip' => data_get($o->meta, 'ip_address'),
+                'google_maps_url' => ($o->buyer_latitude !== null && $o->buyer_longitude !== null)
+                    ? sprintf('https://www.google.com/maps?q=%s,%s', $o->buyer_latitude, $o->buyer_longitude)
+                    : null,
                 'created_at' => $o->created_at?->toIso8601String(),
             ];
         })->values();

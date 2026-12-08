@@ -118,6 +118,7 @@ export default function HotspotVoucherAdminPage() {
     const [locationsList, setLocationsList] = useState([]);
     const [locationCustomers, setLocationCustomers] = useState([]);
     const [locationSearch, setLocationSearch] = useState('');
+    const [previewLocationOrder, setPreviewLocationOrder] = useState(null);
     const [loadingLocations, setLoadingLocations] = useState(false);
     const [busyLocationKey, setBusyLocationKey] = useState(null);
     const [editingLabelMap, setEditingLabelMap] = useState({});
@@ -655,7 +656,7 @@ export default function HotspotVoucherAdminPage() {
                                     type="text"
                                     value={searchQuery}
                                     onChange={(e) => setSearchQuery(e.target.value)}
-                                    placeholder="Cari kode voucher, order, no WA..."
+                                    placeholder="Cari kode voucher, order, no WA, lokasi..."
                                     className="pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm w-64 outline-none focus:border-blue-500"
                                 />
                             </div>
@@ -700,6 +701,7 @@ export default function HotspotVoucherAdminPage() {
                                     <th className="py-3 px-3">Order &amp; Waktu</th>
                                     <th className="py-3 px-3">Paket</th>
                                     <th className="py-3 px-3">Pelanggan (WA)</th>
+                                    <th className="py-3 px-3">Lokasi Pembelian</th>
                                     <th className="py-3 px-3">Nominal QRIS</th>
                                     <th className="py-3 px-3">Kode Voucher</th>
                                     <th className="py-3 px-3">Pemakaian Voucher</th>
@@ -710,13 +712,13 @@ export default function HotspotVoucherAdminPage() {
                             <tbody className="divide-y divide-slate-100">
                                 {loading ? (
                                     <tr>
-                                        <td colSpan={8} className="py-10 text-center text-slate-400">
+                                        <td colSpan={9} className="py-10 text-center text-slate-400">
                                             Memuat riwayat pembelian voucher...
                                         </td>
                                     </tr>
                                 ) : orders.length === 0 ? (
                                     <tr>
-                                        <td colSpan={8} className="py-10 text-center text-slate-400">
+                                        <td colSpan={9} className="py-10 text-center text-slate-400">
                                             Belum ada transaksi pembelian voucher hotspot.
                                         </td>
                                     </tr>
@@ -737,6 +739,55 @@ export default function HotspotVoucherAdminPage() {
                                                 <div className="font-semibold text-slate-800">{o.customer_phone || '-'}</div>
                                                 {o.customer_name && (
                                                     <div className="text-xs text-slate-500">{o.customer_name}</div>
+                                                )}
+                                            </td>
+                                            <td className="py-3 px-3 min-w-[190px]">
+                                                {o.buyer_latitude != null && o.buyer_longitude != null ? (
+                                                    <div className="space-y-1">
+                                                        <div className="inline-flex items-center gap-1 text-xs font-semibold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+                                                            <MapPin className="w-3 h-3 text-blue-600 shrink-0" />
+                                                            <span>{o.nearest_hotspot_label || 'Titik GPS Pembeli'}</span>
+                                                        </div>
+                                                        {o.nearest_hotspot_distance_label && (
+                                                            <div className="text-[11px] text-emerald-700 font-medium">
+                                                                Jarak {o.nearest_hotspot_distance_label} dari titik WiFi
+                                                            </div>
+                                                        )}
+                                                        <div className="text-[10px] font-mono text-slate-500">
+                                                            {Number(o.buyer_latitude).toFixed(5)}, {Number(o.buyer_longitude).toFixed(5)}
+                                                            {o.buyer_location_accuracy != null ? ` (±${o.buyer_location_accuracy} m)` : ''}
+                                                        </div>
+                                                        <div className="flex items-center gap-2 pt-0.5">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setPreviewLocationOrder(o)}
+                                                                className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 underline"
+                                                            >
+                                                                Lihat Peta
+                                                            </button>
+                                                            {o.google_maps_url && (
+                                                                <a
+                                                                    href={o.google_maps_url}
+                                                                    target="_blank"
+                                                                    rel="noreferrer"
+                                                                    className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-slate-600 hover:text-slate-900"
+                                                                >
+                                                                    Maps <ExternalLink className="w-3 h-3" />
+                                                                </a>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <div className="space-y-0.5">
+                                                        <span className="text-xs text-slate-400">
+                                                            {o.buyer_location_status === 'denied' ? 'Izin lokasi ditolak' : '-'}
+                                                        </span>
+                                                        {o.buyer_ip && (
+                                                            <div className="text-[10px] font-mono text-slate-400">
+                                                                IP: {o.buyer_ip}
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                 )}
                                             </td>
                                             <td className="py-3 px-3">
@@ -1482,6 +1533,100 @@ export default function HotspotVoucherAdminPage() {
                                 </div>
                             </form>
                         )}
+                    </div>
+                </div>
+            )}
+
+            {/* Modal Preview Titik Lokasi Pembelian */}
+            {previewLocationOrder && (
+                <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+                    <div className="bg-white rounded-3xl shadow-2xl max-w-lg w-full p-6 space-y-4">
+                        <div className="flex items-start justify-between gap-3">
+                            <div>
+                                <h3 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
+                                    <MapPin className="w-5 h-5 text-blue-600" />
+                                    Lokasi Pembelian Voucher
+                                </h3>
+                                <p className="text-xs text-slate-500 mt-0.5">
+                                    Order <span className="font-mono font-bold">{previewLocationOrder.order_code}</span>
+                                    {' • '}
+                                    {previewLocationOrder.customer_name || previewLocationOrder.customer_phone}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setPreviewLocationOrder(null)}
+                                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"
+                            >
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+
+                        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1.5">
+                            {previewLocationOrder.nearest_hotspot_label && (
+                                <div className="flex justify-between gap-2">
+                                    <span className="text-slate-500">Titik WiFi Terdekat:</span>
+                                    <span className="font-bold text-blue-800">
+                                        {previewLocationOrder.nearest_hotspot_label}
+                                        {previewLocationOrder.nearest_hotspot_distance_label
+                                            ? ` (${previewLocationOrder.nearest_hotspot_distance_label})`
+                                            : ''}
+                                    </span>
+                                </div>
+                            )}
+                            <div className="flex justify-between gap-2">
+                                <span className="text-slate-500">Koordinat GPS Pembeli:</span>
+                                <span className="font-mono font-semibold text-slate-800">
+                                    {previewLocationOrder.buyer_latitude}, {previewLocationOrder.buyer_longitude}
+                                    {previewLocationOrder.buyer_location_accuracy != null
+                                        ? ` (±${previewLocationOrder.buyer_location_accuracy} m)`
+                                        : ''}
+                                </span>
+                            </div>
+                            {previewLocationOrder.buyer_ip && (
+                                <div className="flex justify-between gap-2">
+                                    <span className="text-slate-500">IP Perangkat:</span>
+                                    <span className="font-mono text-slate-700">{previewLocationOrder.buyer_ip}</span>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-100">
+                            <iframe
+                                title="Peta Lokasi Pembelian Voucher"
+                                className="w-full h-64 border-0"
+                                loading="lazy"
+                                src={`https://www.openstreetmap.org/export/embed.html?bbox=${
+                                    Number(previewLocationOrder.buyer_longitude) - 0.004
+                                }%2C${
+                                    Number(previewLocationOrder.buyer_latitude) - 0.004
+                                }%2C${
+                                    Number(previewLocationOrder.buyer_longitude) + 0.004
+                                }%2C${
+                                    Number(previewLocationOrder.buyer_latitude) + 0.004
+                                }&layer=mapnik&marker=${previewLocationOrder.buyer_latitude}%2C${previewLocationOrder.buyer_longitude}`}
+                            />
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2">
+                            {previewLocationOrder.google_maps_url && (
+                                <a
+                                    href={previewLocationOrder.google_maps_url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+                                >
+                                    Buka di Google Maps <ExternalLink className="w-3.5 h-3.5" />
+                                </a>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => setPreviewLocationOrder(null)}
+                                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold"
+                            >
+                                Tutup
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}

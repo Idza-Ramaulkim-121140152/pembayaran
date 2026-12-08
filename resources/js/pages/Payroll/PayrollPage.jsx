@@ -27,6 +27,52 @@ const formatDate = (dateStr) => {
     return new Date(dateStr).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
 };
 
+const getCurrentYearMonth = () => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+};
+
+const getPreviousYearMonth = () => {
+    const now = new Date();
+    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
+};
+
+const parseYearMonthParts = (ym) => {
+    const match = /^(\d{4})-(\d{2})$/.exec(String(ym || '').trim());
+    if (!match) return null;
+    return { year: Number(match[1]), month: Number(match[2]) };
+};
+
+const formatPeriodLabelId = (ym) => {
+    const parts = parseYearMonthParts(ym);
+    if (!parts) return ym || '-';
+    return new Date(parts.year, parts.month - 1, 1).toLocaleDateString('id-ID', {
+        month: 'long',
+        year: 'numeric',
+    });
+};
+
+const formatShortPeriodLabelId = (ym) => {
+    const parts = parseYearMonthParts(ym);
+    if (!parts) return ym || '-';
+    return new Date(parts.year, parts.month - 1, 1).toLocaleDateString('id-ID', {
+        month: 'short',
+        year: 'numeric',
+    });
+};
+
+const derivePeriodFromDateRange = (startDate, endDate) => {
+    if (!startDate || !endDate) return getCurrentYearMonth();
+    const start = new Date(`${startDate}T00:00:00`);
+    const end = new Date(`${endDate}T00:00:00`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+        return getCurrentYearMonth();
+    }
+    const mid = new Date((start.getTime() + end.getTime()) / 2);
+    return `${mid.getFullYear()}-${String(mid.getMonth() + 1).padStart(2, '0')}`;
+};
+
 const BANK_SUGGESTIONS = [
     'BCA',
     'BRI',
@@ -338,9 +384,12 @@ const computeSuggestedSalaryAmount = (memberObj, breakdown, unpaidAmount = 0) =>
 };
 
 // ==================== PAY MEMBER MODAL ====================
-function PayMemberModal({ isOpen, onClose, onPaid, member }) {
+function PayMemberModal({ isOpen, onClose, onPaid, member, initialSalaryPeriod = '' }) {
     const [nominal, setNominal] = useState('');
     const [catatan, setCatatan] = useState('');
+    const [salaryPeriod, setSalaryPeriod] = useState(getCurrentYearMonth());
+    const [salaryPeriodManuallySet, setSalaryPeriodManuallySet] = useState(false);
+    const [paidPeriods, setPaidPeriods] = useState([]);
     const [saving, setSaving] = useState(false);
     const [payments, setPayments] = useState([]);
     const [loadingHistory, setLoadingHistory] = useState(false);
@@ -397,6 +446,7 @@ function PayMemberModal({ isOpen, onClose, onPaid, member }) {
             });
             const d = res.ok ? await res.json() : {};
             setPayments(d.payments || []);
+            setPaidPeriods(Array.isArray(d.paid_periods) ? d.paid_periods : []);
             if (d.attendance_summary) {
                 setAttendanceSummary(d.attendance_summary);
                 setAttendanceStartDate(d.attendance_summary.period_start || startDate || '');
@@ -462,9 +512,13 @@ function PayMemberModal({ isOpen, onClose, onPaid, member }) {
             const suggestedDefault = computeSuggestedSalaryAmount(member, null, memberUnpaid);
 
             const defaultNom = suggestedDefault > 0 ? String(suggestedDefault) : (memberUnpaid > 0 ? String(memberUnpaid) : '');
-            const currentMonthName = new Date().toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+            const defaultPeriod = parseYearMonthParts(initialSalaryPeriod) ? initialSalaryPeriod : getCurrentYearMonth();
+            const periodLabel = formatPeriodLabelId(defaultPeriod);
+            setSalaryPeriod(defaultPeriod);
+            setSalaryPeriodManuallySet(Boolean(parseYearMonthParts(initialSalaryPeriod)));
+            setPaidPeriods(Array.isArray(member.paid_periods) ? member.paid_periods : []);
             setNominal(defaultNom);
-            setCatatan(isMemberMonthly && (monthlyTotal > 0 || Number(member.tunjangan_harian_per_hari || 0) > 0) ? `Gaji Bulanan ${currentMonthName} - ${member.nama}` : '');
+            setCatatan(isMemberMonthly && (monthlyTotal > 0 || Number(member.tunjangan_harian_per_hari || 0) > 0) ? `Gaji Bulanan ${periodLabel} - ${member.nama}` : '');
 
             const initialLoanContext = Number(member.borrower_outstanding || 0) > 0 ? {
                 borrower: member.borrower || null,
@@ -501,7 +555,7 @@ function PayMemberModal({ isOpen, onClose, onPaid, member }) {
 
             loadMemberPaymentDetails(member, null, null, true);
         }
-    }, [isOpen, member, loadMemberPaymentDetails]);
+    }, [isOpen, member, initialSalaryPeriod, loadMemberPaymentDetails]);
 
     if (!isOpen || !member) return null;
 
@@ -512,6 +566,7 @@ function PayMemberModal({ isOpen, onClose, onPaid, member }) {
     const requestedDeduction = loanHandling === 'deduct_loan' ? (Number(loanDeductionAmount) || 0) : 0;
     const netPayableAmount = Math.max(0, numericNominal - requestedDeduction);
     const remainingLoanAfter = Math.max(0, loanOutstanding - requestedDeduction);
+    const existingSalaryPeriodRecord = paidPeriods.find((p) => p.period === salaryPeriod) || null;
 
     const handlePeriodChange = (presetKey) => {
         setSelectedPeriodKey(presetKey);
@@ -519,7 +574,22 @@ function PayMemberModal({ isOpen, onClose, onPaid, member }) {
         if (preset) {
             setAttendanceStartDate(preset.start_date);
             setAttendanceEndDate(preset.end_date);
+            if (!salaryPeriodManuallySet) {
+                const derived = derivePeriodFromDateRange(preset.start_date, preset.end_date);
+                setSalaryPeriod(derived);
+                if (isMonthly && (!catatan || catatan.startsWith('Gaji Bulanan '))) {
+                    setCatatan(`Gaji Bulanan ${formatPeriodLabelId(derived)} - ${member.nama}`);
+                }
+            }
             loadMemberPaymentDetails(member, preset.start_date, preset.end_date, true);
+        }
+    };
+
+    const handleSalaryPeriodInputChange = (nextPeriod) => {
+        setSalaryPeriod(nextPeriod);
+        setSalaryPeriodManuallySet(true);
+        if (nextPeriod && isMonthly && (!catatan || catatan.startsWith('Gaji Bulanan '))) {
+            setCatatan(`Gaji Bulanan ${formatPeriodLabelId(nextPeriod)} - ${member.nama}`);
         }
     };
 
@@ -591,6 +661,7 @@ function PayMemberModal({ isOpen, onClose, onPaid, member }) {
             const payload = {
                 nominal: numericNominal,
                 catatan: catatan.trim() || null,
+                salary_period: salaryPeriod || null,
                 loan_handling: loanHandling,
                 loan_deduction_amount: requestedDeduction,
                 payment_method: paymentMethod,
@@ -893,6 +964,37 @@ function PayMemberModal({ isOpen, onClose, onPaid, member }) {
                             </div>
 
                             <form onSubmit={handleProceedToConfirm} className="p-5 space-y-4">
+                                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 space-y-2">
+                                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                        <label className="text-xs font-bold text-blue-950 uppercase tracking-wide flex items-center gap-1.5">
+                                            <Calendar size={14} className="text-blue-600" />
+                                            Periode Gaji (Bulan) *
+                                        </label>
+                                        <input
+                                            type="month"
+                                            value={salaryPeriod}
+                                            onChange={(e) => handleSalaryPeriodInputChange(e.target.value)}
+                                            className="rounded-lg border border-blue-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-gray-800 focus:ring-2 focus:ring-blue-500"
+                                            required
+                                        />
+                                    </div>
+                                    {existingSalaryPeriodRecord ? (
+                                        <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900 flex items-start gap-1.5">
+                                            <AlertCircle size={14} className="shrink-0 mt-0.5 text-amber-600" />
+                                            <span>
+                                                Periode <strong>{existingSalaryPeriodRecord.label}</strong> sudah pernah dibayar sebesar{' '}
+                                                <strong>{formatRupiah(existingSalaryPeriodRecord.total_nominal)}</strong>
+                                                {existingSalaryPeriodRecord.last_paid_date_label ? ` (${existingSalaryPeriodRecord.last_paid_date_label})` : ''}.
+                                                Pastikan ini memang pembayaran susulan/tambahan, bukan pembayaran ganda.
+                                            </span>
+                                        </div>
+                                    ) : (
+                                        <p className="text-[11px] text-emerald-700 font-medium">
+                                            ✓ Periode <strong>{formatPeriodLabelId(salaryPeriod)}</strong> belum memiliki riwayat pembayaran gaji.
+                                        </p>
+                                    )}
+                                </div>
+
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-1">Nominal Pembayaran *</label>
                                     <div className="relative">
@@ -1179,6 +1281,11 @@ function PayMemberModal({ isOpen, onClose, onPaid, member }) {
                                                 <div>
                                                     <div className="flex items-center gap-2 flex-wrap">
                                                         <span className="text-sm font-semibold text-green-700">{formatRupiah(p.nominal)}</span>
+                                                        {(p.resolved_period_short_label || p.salary_period) && (
+                                                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-semibold">
+                                                                Periode: {p.resolved_period_short_label || formatShortPeriodLabelId(p.salary_period)}
+                                                            </span>
+                                                        )}
                                                         {p.payment_method === 'transfer' && p.bank_name && (
                                                             <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-medium">
                                                                 {p.bank_name}{p.account_number ? ` • ${p.account_number}` : ''}
@@ -1298,6 +1405,10 @@ function PayMemberModal({ isOpen, onClose, onPaid, member }) {
                                     </div>
                                 )}
                                 <div className="text-xs space-y-1 text-gray-700">
+                                    <div className="flex justify-between">
+                                        <span className="text-gray-500">Periode Gaji:</span>
+                                        <span className="font-bold text-blue-800">{formatPeriodLabelId(salaryPeriod)}</span>
+                                    </div>
                                     <div className="flex justify-between">
                                         <span className="text-gray-500">Jumlah Gaji (Bruto):</span>
                                         <span className="font-bold text-gray-900">{formatRupiah(numericNominal)}</span>
@@ -1723,6 +1834,207 @@ function ProjectFormModal({ isOpen, onClose, onSaved, editProject, allMembers, i
     );
 }
 
+// ==================== EMPLOYEE PERIOD HISTORY MODAL ====================
+function EmployeePeriodHistoryModal({ isOpen, onClose, member, selectedPeriod, onPayPeriod }) {
+    const [loading, setLoading] = useState(false);
+    const [payments, setPayments] = useState([]);
+    const [paidPeriods, setPaidPeriods] = useState([]);
+    const [selectedYear, setSelectedYear] = useState(() => {
+        const parts = parseYearMonthParts(selectedPeriod);
+        return parts ? parts.year : new Date().getFullYear();
+    });
+
+    useEffect(() => {
+        if (!isOpen || !member?.id) return;
+        const parts = parseYearMonthParts(selectedPeriod);
+        if (parts) {
+            setSelectedYear(parts.year);
+        }
+        setPaidPeriods(Array.isArray(member.paid_periods) ? member.paid_periods : []);
+
+        let active = true;
+        setLoading(true);
+        fetch(`/api/payroll/members/${member.id}/payments`, {
+            headers: { 'Accept': 'application/json' },
+            credentials: 'same-origin',
+        })
+            .then(res => (res.ok ? res.json() : {}))
+            .then(d => {
+                if (!active) return;
+                setPayments(Array.isArray(d.payments) ? d.payments : []);
+                if (Array.isArray(d.paid_periods)) {
+                    setPaidPeriods(d.paid_periods);
+                }
+            })
+            .catch(() => {
+                if (active) setPayments([]);
+            })
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+
+        return () => { active = false; };
+    }, [isOpen, member, selectedPeriod]);
+
+    if (!isOpen || !member) return null;
+
+    const currentYear = new Date().getFullYear();
+    const yearsSet = new Set([currentYear - 1, currentYear, currentYear + 1]);
+    paidPeriods.forEach((p) => {
+        const parts = parseYearMonthParts(p.period);
+        if (parts) yearsSet.add(parts.year);
+    });
+    const yearOptions = Array.from(yearsSet).sort((a, b) => b - a);
+
+    const paidByPeriod = new Map(paidPeriods.map((p) => [p.period, p]));
+    const monthCards = Array.from({ length: 12 }, (_, idx) => {
+        const monthNum = idx + 1;
+        const ym = `${selectedYear}-${String(monthNum).padStart(2, '0')}`;
+        const record = paidByPeriod.get(ym) || null;
+        return {
+            ym,
+            monthName: new Date(selectedYear, idx, 1).toLocaleDateString('id-ID', { month: 'long' }),
+            record,
+        };
+    });
+
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 sm:p-6">
+            <div className="my-0 flex max-h-[calc(100vh-3rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl sm:max-h-[calc(100vh-4rem)]">
+                <div className="shrink-0 flex items-center justify-between border-b bg-white px-5 py-4">
+                    <div>
+                        <h3 className="text-lg font-bold text-gray-800">Riwayat Periode Gaji — {member.nama}</h3>
+                        <p className="text-xs text-gray-500 mt-0.5">
+                            {member.tipe_gaji === 'bulanan' ? 'Bulanan Tetap' : member.tipe_gaji === 'campuran' ? 'Pokok + Proyek' : 'Upah Proyek'}
+                            {' • '}🗓️ Tgl Gajian {member.tanggal_gajian || 1}
+                            {' • '}Total {paidPeriods.length} periode pernah dibayarkan
+                        </p>
+                    </div>
+                    <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500">
+                        <X size={20} />
+                    </button>
+                </div>
+
+                <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="text-sm font-bold text-gray-800 flex items-center gap-1.5">
+                            <Calendar size={15} className="text-blue-600" />
+                            Status Gaji Tahun {selectedYear}
+                        </h4>
+                        <div className="flex items-center gap-1.5">
+                            {yearOptions.map(y => (
+                                <button
+                                    key={y}
+                                    type="button"
+                                    onClick={() => setSelectedYear(y)}
+                                    className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
+                                        selectedYear === y
+                                            ? 'bg-blue-600 text-white border-blue-600'
+                                            : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                                    }`}
+                                >
+                                    {y}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                        {monthCards.map(({ ym, monthName, record }) => {
+                            const isSelectedHighlight = ym === selectedPeriod;
+                            return (
+                                <div
+                                    key={ym}
+                                    className={`rounded-xl border p-3 transition ${
+                                        record
+                                            ? 'border-emerald-200 bg-emerald-50/70'
+                                            : isSelectedHighlight
+                                                ? 'border-amber-300 bg-amber-50/60'
+                                                : 'border-gray-200 bg-gray-50/70'
+                                    }`}
+                                >
+                                    <div className="flex items-center justify-between gap-1">
+                                        <span className="text-xs font-bold text-gray-800">{monthName}</span>
+                                        {record ? (
+                                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                                                ✓ Lunas
+                                            </span>
+                                        ) : (
+                                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-600">
+                                                Belum
+                                            </span>
+                                        )}
+                                    </div>
+                                    {record ? (
+                                        <div className="mt-1.5 space-y-0.5">
+                                            <p className="text-sm font-bold text-emerald-700">{formatRupiah(record.total_nominal)}</p>
+                                            <p className="text-[11px] text-gray-600">
+                                                {record.last_paid_date_label || '-'}{record.payment_count > 1 ? ` (${record.payment_count}x)` : ''}
+                                            </p>
+                                        </div>
+                                    ) : (
+                                        <div className="mt-2 flex items-center justify-between gap-1">
+                                            <span className="text-[11px] text-gray-400">Belum dibayar</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => onPayPeriod(member, ym)}
+                                                className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-emerald-600 text-white hover:bg-emerald-700 transition"
+                                            >
+                                                Bayar
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+
+                    <div className="border-t pt-4">
+                        <h4 className="text-sm font-bold text-gray-800 mb-2.5 flex items-center gap-1.5">
+                            <Clock size={15} className="text-gray-500" />
+                            Semua Transaksi Pembayaran ({payments.length})
+                        </h4>
+                        {loading ? (
+                            <p className="text-xs text-gray-400 py-4 text-center">Memuat riwayat pembayaran...</p>
+                        ) : payments.length === 0 ? (
+                            <p className="text-xs text-gray-400 py-4 text-center border border-dashed rounded-xl">
+                                Belum ada riwayat pembayaran gaji untuk pegawai ini.
+                            </p>
+                        ) : (
+                            <div className="space-y-2 max-h-60 overflow-y-auto">
+                                {payments.map((p) => (
+                                    <div key={p.id} className="flex items-start justify-between gap-3 rounded-xl border border-gray-100 bg-gray-50 px-3.5 py-2.5 text-xs">
+                                        <div className="space-y-0.5">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <span className="text-sm font-bold text-emerald-700">{formatRupiah(p.nominal)}</span>
+                                                <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-semibold text-[10px]">
+                                                    Periode: {p.resolved_period_label || formatPeriodLabelId(p.resolved_period || p.salary_period)}
+                                                </span>
+                                                {p.payment_method && (
+                                                    <span className="px-1.5 py-0.5 rounded bg-gray-200 text-gray-700 font-medium text-[10px]">
+                                                        {p.payment_method === 'transfer' ? (p.bank_name || 'Transfer') : 'Tunai'}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            {Number(p.loan_deduction_amount || 0) > 0 && (
+                                                <p className="text-blue-700">
+                                                    Potong pinjaman {formatRupiah(p.loan_deduction_amount)} • Dibayar bersih {formatRupiah(p.cash_paid_amount)}
+                                                </p>
+                                            )}
+                                            {p.catatan && <p className="text-gray-500">{p.catatan}</p>}
+                                        </div>
+                                        <span className="text-gray-400 whitespace-nowrap">{formatDate(p.created_at)}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 // ==================== MAIN PAYROLL PAGE ====================
 export default function PayrollPage() {
     const [data, setData] = useState({ unpaid_summary: [], projects: [] });
@@ -1737,16 +2049,21 @@ export default function PayrollPage() {
     const [confirmingId, setConfirmingId] = useState(null);
     const [deletingId, setDeletingId] = useState(null);
     const [payMember, setPayMember] = useState(null);
+    const [payInitialPeriod, setPayInitialPeriod] = useState('');
+    const [historyMember, setHistoryMember] = useState(null);
 
     const [activeTab, setActiveTab] = useState('karyawan');
     const [memberToEdit, setMemberToEdit] = useState(null);
     const [memberSearchQuery, setMemberSearchQuery] = useState('');
+    const [selectedPeriod, setSelectedPeriod] = useState(getCurrentYearMonth);
+    const [paymentStatusFilter, setPaymentStatusFilter] = useState('all');
     const [paymentFeedback, setPaymentFeedback] = useState(null);
 
-    const fetchData = useCallback(async () => {
+    const fetchData = useCallback(async (periodOverride = null) => {
+        const targetPeriod = periodOverride || selectedPeriod;
         try {
             const [payrollRes, membersRes, inventoryRes] = await Promise.all([
-                fetch('/api/payroll', { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' }),
+                fetch(`/api/payroll?period=${encodeURIComponent(targetPeriod)}`, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' }),
                 fetch('/api/payroll/members', { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' }),
                 fetch('/api/inventory/items/options', { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' }),
             ]);
@@ -1765,7 +2082,7 @@ export default function PayrollPage() {
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [selectedPeriod]);
 
     useEffect(() => { fetchData(); }, [fetchData]);
 
@@ -1857,8 +2174,29 @@ export default function PayrollPage() {
     );
 
     const todayDateNum = new Date().getDate();
+    const currentYearMonth = getCurrentYearMonth();
+    const previousYearMonth = getPreviousYearMonth();
+    const summaryByMemberId = new Map((data.unpaid_summary || []).map(item => [item.id, item]));
+    const enrichedMembers = members.map(m => {
+        const summary = summaryByMemberId.get(m.id);
+        return summary ? { ...m, ...summary } : {
+            ...m,
+            paid_periods: [],
+            latest_paid_period: null,
+            selected_period: selectedPeriod,
+            selected_period_paid: 0,
+            selected_period_payment_count: 0,
+            selected_period_last_paid_at: null,
+            is_paid_selected_period: false,
+        };
+    });
 
-    const filteredMembersList = members.filter(m => {
+    const paidCountForSelectedPeriod = enrichedMembers.filter(m => m.is_paid_selected_period).length;
+    const unpaidCountForSelectedPeriod = enrichedMembers.length - paidCountForSelectedPeriod;
+
+    const filteredMembersList = enrichedMembers.filter(m => {
+        if (paymentStatusFilter === 'paid' && !m.is_paid_selected_period) return false;
+        if (paymentStatusFilter === 'unpaid' && m.is_paid_selected_period) return false;
         if (!memberSearchQuery.trim()) return true;
         const q = memberSearchQuery.toLowerCase();
         return (m.nama && m.nama.toLowerCase().includes(q)) ||
@@ -1868,9 +2206,15 @@ export default function PayrollPage() {
                (m.atas_nama_rekening && m.atas_nama_rekening.toLowerCase().includes(q));
     });
 
-    const handleOpenPayModal = (memberObj) => {
+    const handleOpenPayModal = (memberObj, periodOverride = '') => {
         const enriched = data.unpaid_summary.find(u => u.id === memberObj.id);
+        setPayInitialPeriod(periodOverride || selectedPeriod);
         setPayMember(enriched ? { ...memberObj, ...enriched } : memberObj);
+    };
+
+    const handleOpenHistoryModal = (memberObj) => {
+        const enriched = data.unpaid_summary.find(u => u.id === memberObj.id);
+        setHistoryMember(enriched ? { ...memberObj, ...enriched } : memberObj);
     };
 
     const handleMemberPaid = (response) => {
@@ -2032,21 +2376,83 @@ export default function PayrollPage() {
                         </div>
                     </div>
 
-                    {/* Search & Actions */}
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="relative flex-1 min-w-[200px] max-w-sm">
-                            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                            <input
-                                type="text"
-                                placeholder="Cari nama, no HP, atau rekening..."
-                                value={memberSearchQuery}
-                                onChange={e => setMemberSearchQuery(e.target.value)}
-                                className="w-full border rounded-xl pl-9 pr-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 bg-white"
-                            />
+                    {/* Search & Period Filter */}
+                    <div className="bg-white rounded-2xl border shadow-sm p-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2.5 flex-1">
+                            <div className="relative flex-1 min-w-[200px] max-w-xs">
+                                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                <input
+                                    type="text"
+                                    placeholder="Cari nama, no HP, atau rekening..."
+                                    value={memberSearchQuery}
+                                    onChange={e => setMemberSearchQuery(e.target.value)}
+                                    className="w-full border rounded-xl pl-9 pr-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 bg-white"
+                                />
+                            </div>
+
+                            <div className="flex items-center gap-1.5 bg-blue-50/70 border border-blue-200 rounded-xl px-2.5 py-1.5">
+                                <Calendar size={14} className="text-blue-600 shrink-0" />
+                                <span className="text-xs font-semibold text-blue-900">Periode Gaji:</span>
+                                <input
+                                    type="month"
+                                    value={selectedPeriod}
+                                    onChange={e => setSelectedPeriod(e.target.value || currentYearMonth)}
+                                    className="text-xs font-bold text-gray-800 bg-white border border-blue-200 rounded-lg px-2 py-1 focus:ring-2 focus:ring-blue-500"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedPeriod(currentYearMonth)}
+                                    className={`text-[11px] px-2 py-1 rounded-lg font-semibold transition ${
+                                        selectedPeriod === currentYearMonth
+                                            ? 'bg-blue-600 text-white'
+                                            : 'bg-white text-blue-700 hover:bg-blue-100'
+                                    }`}
+                                >
+                                    Bulan Ini
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedPeriod(previousYearMonth)}
+                                    className={`text-[11px] px-2 py-1 rounded-lg font-semibold transition ${
+                                        selectedPeriod === previousYearMonth
+                                            ? 'bg-blue-600 text-white'
+                                            : 'bg-white text-blue-700 hover:bg-blue-100'
+                                    }`}
+                                >
+                                    Bulan Lalu
+                                </button>
+                            </div>
                         </div>
-                        <span className="text-xs text-gray-500">
-                            Menampilkan {filteredMembersList.length} karyawan
-                        </span>
+
+                        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2">
+                            <div className="inline-flex rounded-xl border border-gray-200 bg-gray-50 p-0.5 text-xs font-semibold">
+                                {[
+                                    { key: 'all', label: `Semua (${enrichedMembers.length})` },
+                                    { key: 'paid', label: `Sudah Dibayar (${paidCountForSelectedPeriod})` },
+                                    { key: 'unpaid', label: `Belum (${unpaidCountForSelectedPeriod})` },
+                                ].map(tab => (
+                                    <button
+                                        key={tab.key}
+                                        type="button"
+                                        onClick={() => setPaymentStatusFilter(tab.key)}
+                                        className={`px-2.5 py-1.5 rounded-lg transition ${
+                                            paymentStatusFilter === tab.key
+                                                ? tab.key === 'paid'
+                                                    ? 'bg-emerald-600 text-white shadow-sm'
+                                                    : tab.key === 'unpaid'
+                                                        ? 'bg-amber-600 text-white shadow-sm'
+                                                        : 'bg-white text-gray-900 shadow-sm'
+                                                : 'text-gray-600 hover:text-gray-900'
+                                        }`}
+                                    >
+                                        {tab.label}
+                                    </button>
+                                ))}
+                            </div>
+                            <span className="text-xs text-gray-500">
+                                Tampil {filteredMembersList.length}
+                            </span>
+                        </div>
                     </div>
 
                     {/* Employee Table */}
@@ -2061,6 +2467,7 @@ export default function PayrollPage() {
                                         <th className="text-right px-4 py-3">Tunjangan</th>
                                         <th className="text-right px-4 py-3">Total / Bulan</th>
                                         <th className="text-center px-4 py-3">🗓️ Tanggal Gajian</th>
+                                        <th className="text-left px-4 py-3">Periode Dibayar</th>
                                         <th className="text-left px-4 py-3">Rekening</th>
                                         <th className="text-center px-4 py-3">Aksi</th>
                                     </tr>
@@ -2068,8 +2475,10 @@ export default function PayrollPage() {
                                 <tbody className="divide-y divide-gray-100">
                                     {filteredMembersList.length === 0 ? (
                                         <tr>
-                                            <td colSpan={8} className="text-center py-10 text-gray-400">
-                                                Belum ada data karyawan. Klik tombol "+ Tambah Karyawan &amp; Gaji" untuk menambahkan.
+                                            <td colSpan={9} className="text-center py-10 text-gray-400">
+                                                {enrichedMembers.length === 0
+                                                    ? 'Belum ada data karyawan. Klik tombol "+ Tambah Karyawan & Gaji" untuk menambahkan.'
+                                                    : 'Tidak ada karyawan yang sesuai filter pencarian / status periode ini.'}
                                             </td>
                                         </tr>
                                     ) : filteredMembersList.map(m => {
@@ -2077,6 +2486,15 @@ export default function PayrollPage() {
                                         const monthlyAllowanceTotal = Number(m.tunjangan_bulanan_total ?? m.tunjangan ?? 0);
                                         const dailyAllowanceRate = Number(m.tunjangan_harian_per_hari || 0);
                                         const totalGaji = (Number(m.gaji_pokok) || 0) + monthlyAllowanceTotal;
+                                        const isPaidForPeriod = Boolean(m.is_paid_selected_period);
+                                        const isMonthlyStaff = (m.tipe_gaji || 'bulanan') !== 'proyek';
+                                        const isPastPaydayInSelectedPeriod =
+                                            isMonthlyStaff &&
+                                            !isPaidForPeriod &&
+                                            totalGaji > 0 &&
+                                            (selectedPeriod < currentYearMonth ||
+                                                (selectedPeriod === currentYearMonth && todayDateNum >= Number(m.tanggal_gajian || 1)));
+                                        const paidPeriods = Array.isArray(m.paid_periods) ? m.paid_periods : [];
                                         return (
                                             <tr key={m.id} className={`hover:bg-gray-50 transition ${isPaydayToday ? 'bg-amber-50/40' : ''}`}>
                                                 <td className="px-4 py-3.5">
@@ -2142,6 +2560,55 @@ export default function PayrollPage() {
                                                         🗓️ Tgl {m.tanggal_gajian || 1}
                                                         {isPaydayToday && ' (Hari Ini 🎉)'}
                                                     </span>
+                                                </td>
+                                                <td className="px-4 py-3.5 min-w-[210px]">
+                                                    <div className="space-y-1.5">
+                                                        {isPaidForPeriod ? (
+                                                            <div>
+                                                                <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-semibold bg-emerald-100 text-emerald-800">
+                                                                    ✓ Sudah Dibayar ({formatShortPeriodLabelId(selectedPeriod)})
+                                                                </span>
+                                                                <div className="text-[11px] text-emerald-700 font-medium mt-0.5">
+                                                                    {formatRupiah(m.selected_period_paid)}
+                                                                    {m.selected_period_last_paid_at ? ` • ${m.selected_period_last_paid_at}` : ''}
+                                                                </div>
+                                                            </div>
+                                                        ) : (
+                                                            <div>
+                                                                <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full font-semibold ${
+                                                                    isPastPaydayInSelectedPeriod
+                                                                        ? 'bg-amber-100 text-amber-800'
+                                                                        : 'bg-gray-100 text-gray-600'
+                                                                }`}>
+                                                                    {isPastPaydayInSelectedPeriod ? '⏳ Belum Dibayar' : 'Belum Dibayar'} ({formatShortPeriodLabelId(selectedPeriod)})
+                                                                </span>
+                                                            </div>
+                                                        )}
+
+                                                        <div className="flex items-center gap-1 flex-wrap">
+                                                            {paidPeriods.slice(0, 3).map((p) => (
+                                                                <span
+                                                                    key={p.period}
+                                                                    title={`${p.label}: ${formatRupiah(p.total_nominal)} (${p.last_paid_date_label || '-'})`}
+                                                                    className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
+                                                                        p.period === selectedPeriod
+                                                                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                                            : 'bg-blue-50 text-blue-700 border border-blue-200'
+                                                                    }`}
+                                                                >
+                                                                    ✓ {p.short_label}
+                                                                </span>
+                                                            ))}
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleOpenHistoryModal(m)}
+                                                                className="text-[10px] px-1.5 py-0.5 rounded font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition"
+                                                                title="Lihat semua periode pembayaran gaji pegawai ini"
+                                                            >
+                                                                {paidPeriods.length > 0 ? `Riwayat (${paidPeriods.length})` : 'Cek Periode'}
+                                                            </button>
+                                                        </div>
+                                                    </div>
                                                 </td>
                                                 <td className="px-4 py-3.5 text-xs text-gray-600 whitespace-nowrap">
                                                     {m.nama_bank ? (
@@ -2412,9 +2879,20 @@ export default function PayrollPage() {
             />
             <PayMemberModal
                 isOpen={!!payMember}
-                onClose={() => setPayMember(null)}
+                onClose={() => { setPayMember(null); setPayInitialPeriod(''); }}
                 onPaid={handleMemberPaid}
                 member={payMember}
+                initialSalaryPeriod={payInitialPeriod}
+            />
+            <EmployeePeriodHistoryModal
+                isOpen={!!historyMember}
+                onClose={() => setHistoryMember(null)}
+                member={historyMember}
+                selectedPeriod={selectedPeriod}
+                onPayPeriod={(memberObj, ym) => {
+                    setHistoryMember(null);
+                    handleOpenPayModal(memberObj, ym);
+                }}
             />
         </div>
     );

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\FinancialTransaction;
+use App\Models\HotspotLocation;
 use App\Models\HotspotVoucherOrder;
 use App\Models\HotspotVoucherPackage;
 use App\Models\NotificationLog;
@@ -69,7 +70,8 @@ class HotspotVoucherService
         HotspotVoucherPackage $package,
         string $phone,
         ?string $customerName = null,
-        ?string $loginUrl = null
+        ?string $loginUrl = null,
+        array $locationContext = []
     ): HotspotVoucherOrder {
         $baseAmount = (int) round((float) $package->price);
         $uniqueCode = $this->dynamicQrisService->generateUniqueCode($baseAmount);
@@ -83,7 +85,36 @@ class HotspotVoucherService
 
         $orderCode = 'VCH-' . now('Asia/Jakarta')->format('Ymd') . '-' . strtoupper(Str::random(5));
 
-        return HotspotVoucherOrder::create([
+        $lat = isset($locationContext['buyer_latitude']) && is_numeric($locationContext['buyer_latitude'])
+            ? (float) $locationContext['buyer_latitude']
+            : null;
+        $lng = isset($locationContext['buyer_longitude']) && is_numeric($locationContext['buyer_longitude'])
+            ? (float) $locationContext['buyer_longitude']
+            : null;
+        $accuracy = isset($locationContext['buyer_location_accuracy']) && is_numeric($locationContext['buyer_location_accuracy'])
+            ? max(0, (int) round((float) $locationContext['buyer_location_accuracy']))
+            : null;
+
+        $nearestMatch = ($lat !== null && $lng !== null)
+            ? $this->findNearestHotspotLocation($lat, $lng)
+            : null;
+
+        $locationLabel = null;
+        if ($nearestMatch !== null) {
+            $distLabel = $this->formatDistanceMeters($nearestMatch['distance_meters']);
+            $locationLabel = "{$nearestMatch['label']} ({$distLabel})";
+        } elseif ($lat !== null && $lng !== null) {
+            $locationLabel = sprintf('%.5f, %.5f', $lat, $lng);
+        }
+
+        $meta = array_filter([
+            'ip_address' => $locationContext['ip_address'] ?? null,
+            'mac_address' => $locationContext['mac_address'] ?? null,
+            'location_status' => $locationContext['buyer_location_status'] ?? ($lat !== null && $lng !== null ? 'granted' : null),
+            'user_agent' => $locationContext['user_agent'] ?? null,
+        ], fn ($v) => $v !== null && $v !== '');
+
+        $attributes = [
             'order_code' => $orderCode,
             'package_id' => $package->id,
             'customer_phone' => $this->normalizePhone($phone),
@@ -96,7 +127,73 @@ class HotspotVoucherService
             'status' => HotspotVoucherOrder::STATUS_PENDING,
             'voucher_status' => HotspotVoucherOrder::VOUCHER_PENDING,
             'login_url' => $loginUrl ? trim($loginUrl) : null,
-        ]);
+            'meta' => $meta !== [] ? $meta : null,
+        ];
+
+        if (Schema::hasColumn('hotspot_voucher_orders', 'buyer_latitude')) {
+            $attributes['buyer_latitude'] = $lat;
+            $attributes['buyer_longitude'] = $lng;
+            $attributes['buyer_location_accuracy'] = $accuracy;
+            $attributes['buyer_location_label'] = $locationLabel;
+            $attributes['nearest_hotspot_location_id'] = $nearestMatch['id'] ?? null;
+            $attributes['nearest_hotspot_distance_meters'] = $nearestMatch['distance_meters'] ?? null;
+        }
+
+        return HotspotVoucherOrder::create($attributes);
+    }
+
+    /**
+     * @return array{id: int, label: string, distance_meters: int}|null
+     */
+    private function findNearestHotspotLocation(float $lat, float $lng): ?array
+    {
+        if (!Schema::hasTable('hotspot_locations')) {
+            return null;
+        }
+
+        $locations = HotspotLocation::query()
+            ->where('is_active', true)
+            ->whereNotNull('latitude')
+            ->whereNotNull('longitude')
+            ->get(['id', 'label', 'latitude', 'longitude']);
+
+        $best = null;
+        foreach ($locations as $loc) {
+            $dist = (int) round($this->haversineMeters($lat, $lng, (float) $loc->latitude, (float) $loc->longitude));
+            if ($best === null || $dist < $best['distance_meters']) {
+                $best = [
+                    'id' => (int) $loc->id,
+                    'label' => (string) $loc->label,
+                    'distance_meters' => $dist,
+                ];
+            }
+        }
+
+        return $best;
+    }
+
+    private function haversineMeters(float $lat1, float $lon1, float $lat2, float $lon2): float
+    {
+        $earthRadius = 6371000.0;
+        $dLat = deg2rad($lat2 - $lat1);
+        $dLon = deg2rad($lon2 - $lon1);
+        $a = sin($dLat / 2) * sin($dLat / 2)
+            + cos(deg2rad($lat1)) * cos(deg2rad($lat2)) * sin($dLon / 2) * sin($dLon / 2);
+
+        return 2.0 * $earthRadius * atan2(sqrt($a), sqrt(1.0 - $a));
+    }
+
+    public function formatDistanceMeters(?int $meters): ?string
+    {
+        if ($meters === null) {
+            return null;
+        }
+
+        if ($meters < 1000) {
+            return $meters . ' m';
+        }
+
+        return number_format($meters / 1000, 2, ',', '.') . ' km';
     }
 
     /**

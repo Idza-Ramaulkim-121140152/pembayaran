@@ -293,4 +293,63 @@ class HotspotVoucherTest extends TestCase
         $this->assertStringContainsString('2 Hari', (string) $res->json('elapsed_label'));
         $this->assertStringContainsString('27 Hari', (string) $res->json('remaining_label'));
     }
+
+    public function test_public_order_captures_buyer_location_and_matches_nearest_hotspot_for_admin(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $package = HotspotVoucherPackage::create([
+            'name' => 'Voucher 1 Hari',
+            'code' => 'voucher-1-hari-loc',
+            'mikrotik_profile_name' => 'vc-1d',
+            'hotspot_server' => 'hotspot1',
+            'price' => 3500,
+            'duration_minutes' => 1440,
+            'max_devices' => 1,
+            'is_active' => true,
+        ]);
+
+        $hotspotNear = \App\Models\HotspotLocation::create([
+            'label' => 'Area Kebun Agung',
+            'latitude' => -5.65120,
+            'longitude' => 105.57120,
+            'is_active' => true,
+        ]);
+
+        \App\Models\HotspotLocation::create([
+            'label' => 'Area Sumedang',
+            'latitude' => -5.70100,
+            'longitude' => 105.61000,
+            'is_active' => true,
+        ]);
+
+        $createRes = $this->postJson('/api/hotspot/orders', [
+            'package_id' => $package->id,
+            'customer_phone' => '081234567899',
+            'customer_name' => 'Vvk',
+            'buyer_latitude' => -5.65135,
+            'buyer_longitude' => 105.57130,
+            'buyer_location_accuracy' => 18,
+            'buyer_location_status' => 'granted',
+        ])->assertStatus(201);
+
+        $orderCode = $createRes->json('order.order_code');
+        $order = HotspotVoucherOrder::where('order_code', $orderCode)->firstOrFail();
+
+        $this->assertEquals(-5.65135, $order->buyer_latitude);
+        $this->assertEquals(105.57130, $order->buyer_longitude);
+        $this->assertSame(18, $order->buyer_location_accuracy);
+        $this->assertSame($hotspotNear->id, $order->nearest_hotspot_location_id);
+        $this->assertStringContainsString('Area Kebun Agung', (string) $order->buyer_location_label);
+
+        $dashboard = $this->actingAs($admin)
+            ->getJson('/api/admin/hotspot/dashboard')
+            ->assertOk();
+
+        $dashboard->assertJsonPath('orders.0.order_code', $orderCode)
+            ->assertJsonPath('orders.0.nearest_hotspot_label', 'Area Kebun Agung')
+            ->assertJsonPath('orders.0.buyer_location_accuracy', 18)
+            ->assertJsonPath('orders.0.buyer_location_status', 'granted')
+            ->assertJsonPath('orders.0.google_maps_url', 'https://www.google.com/maps?q=-5.65135,105.5713');
+    }
 }

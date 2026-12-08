@@ -10,6 +10,7 @@ class PayrollMemberPayment extends Model
         'payroll_member_id',
         'nominal',
         'catatan',
+        'salary_period',
         'loan_handling',
         'gross_nominal',
         'loan_deduction_amount',
