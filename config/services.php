@@ -54,6 +54,7 @@ return [
     'openrouter' => [
         'api_key' => env('OPENROUTER_API_KEY'),
         'payment_vision_model' => env('OPENROUTER_PAYMENT_VISION_MODEL', 'google/gemini-2.5-flash'),
+        'chat_model' => env('OPENROUTER_CHAT_MODEL', 'google/gemini-2.5-flash'),
     ],
 
     'gemini' => [

@@ -388,6 +388,7 @@ Route::middleware(['auth', 'track.user.activity'])->group(function () {
             Route::get('/pending', [\App\Http\Controllers\CustomerVerificationController::class, 'fetchPendingCustomers'])->name('customer-verification.pending');
             Route::post('/register', [\App\Http\Controllers\CustomerVerificationController::class, 'registerCustomer'])->name('customer-verification.register');
             Route::post('/analyze-mac', [\App\Http\Controllers\CustomerVerificationController::class, 'analyzeMacPhoto'])->name('customer-verification.analyze-mac');
+            Route::post('/scan-ktp', [\App\Http\Controllers\CustomerVerificationController::class, 'scanKtpPhoto'])->name('customer-verification.scan-ktp');
             Route::get('/get/{timestamp}', [\App\Http\Controllers\CustomerVerificationController::class, 'getCustomerForVerification'])->name('customer-verification.get');
             Route::get('/odps/options', [\App\Http\Controllers\CustomerVerificationController::class, 'odpOptions'])->name('customer-verification.odps.options');
             Route::post('/verify', [\App\Http\Controllers\CustomerVerificationController::class, 'verifyCustomer'])->name('customer-verification.verify');
@@ -456,6 +457,7 @@ Route::middleware(['auth', 'track.user.activity'])->group(function () {
         Route::delete('/api/complaints/{complaint}', [ComplaintController::class, 'destroy'])->middleware('permission:complaint.update')->name('api.complaints.destroy');
         Route::post('/api/complaints/{complaint}/reply', [ComplaintController::class, 'reply'])->middleware('permission:complaint.update')->name('api.complaints.reply');
         Route::post('/api/complaints/{complaint}/escalate', [ComplaintController::class, 'escalate'])->middleware('permission:complaint.update')->name('api.complaints.escalate');
+        Route::post('/api/complaints/{complaint}/ai-draft', [ComplaintController::class, 'aiDraft'])->middleware('permission:complaint.view')->name('api.complaints.ai-draft');
         Route::get('/api/complaints/report', [ComplaintController::class, 'report'])->middleware('permission:complaint.report')->name('api.complaints.report');
         Route::get('/api/complaints/cause-categories', [ComplaintController::class, 'causeCategories'])->name('api.complaints.cause-categories');
 
@@ -644,6 +646,7 @@ Route::middleware(['auth', 'track.user.activity'])->group(function () {
 
     Route::middleware('permission:billing.payment_capture.review')->group(function () {
         Route::get('/api/billing/payment-verification/config', [BillingAutomationController::class, 'paymentVerificationConfig'])->name('api.billing.payment-verification.config');
+        Route::get('/api/billing/payment-verification/ai-usage', [BillingAutomationController::class, 'aiUsageStats'])->name('api.billing.payment-verification.ai-usage');
         Route::get('/api/billing/payments/unmatched', [BillingAutomationController::class, 'unmatched'])->name('api.billing.payments.unmatched');
         Route::match(['get', 'post'], '/api/billing/payments/captures', [BillingAutomationController::class, 'captures'])->name('api.billing.payments.captures');
         Route::get('/api/billing/payment-verification/auto-confirmations', [BillingAutomationController::class, 'autoConfirmations'])->name('api.billing.payment-verification.auto-confirmations');

@@ -79,6 +79,10 @@ function CustomerRegistrationForm() {
     const [detectedMac, setDetectedMac] = useState(null);
     const [macAnalysisMeta, setMacAnalysisMeta] = useState(null);
 
+    // KTP OCR state
+    const [analyzingKtp, setAnalyzingKtp] = useState(false);
+    const [ktpScanInfo, setKtpScanInfo] = useState(null);
+
     // Form submission state
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState(null);
@@ -325,12 +329,16 @@ function CustomerRegistrationForm() {
             // If foto modem, run MAC address scanner with the optimized file
             if (fieldName === 'foto_modem') {
                 analyzeMacAddressPhoto(result.file);
+            } else if (fieldName === 'foto_ktp') {
+                analyzeKtpPhoto(result.file);
             }
         } catch (err) {
             console.error('Photo compression error, falling back to original:', err);
             setPhotos((prev) => ({ ...prev, [fieldName]: file }));
             if (fieldName === 'foto_modem') {
                 analyzeMacAddressPhoto(file);
+            } else if (fieldName === 'foto_ktp') {
+                analyzeKtpPhoto(file);
             }
         } finally {
             setCompressing((prev) => ({ ...prev, [fieldName]: false }));
@@ -344,6 +352,8 @@ function CustomerRegistrationForm() {
         if (fieldName === 'foto_modem') {
             setDetectedMac(null);
             setMacAnalysisMeta(null);
+        } else if (fieldName === 'foto_ktp') {
+            setKtpScanInfo(null);
         }
     };
 
@@ -380,6 +390,48 @@ function CustomerRegistrationForm() {
         if (detectedMac) {
             setFormData((prev) => ({ ...prev, mac_address: detectedMac }));
             setDetectedMac(null);
+        }
+    };
+
+    const analyzeKtpPhoto = async (file) => {
+        if (!file) return;
+        setAnalyzingKtp(true);
+        setKtpScanInfo(null);
+
+        const body = new FormData();
+        body.append('photo', file);
+
+        try {
+            const res = await fetch('/api/customer-verification/scan-ktp', {
+                method: 'POST',
+                headers: {
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '',
+                },
+                body,
+            });
+
+            const json = await res.json();
+            if (json.success) {
+                const mappedGender = json.jenis_kelamin === 'male'
+                    ? 'Laki-laki'
+                    : (json.jenis_kelamin === 'female' ? 'Perempuan' : null);
+
+                setFormData((prev) => ({
+                    ...prev,
+                    nik: json.nik || prev.nik,
+                    nama: prev.nama.trim() ? prev.nama : (json.nama || prev.nama),
+                    alamat: prev.alamat.trim() ? prev.alamat : (json.alamat || prev.alamat),
+                    jenis_kelamin: prev.jenis_kelamin || mappedGender || prev.jenis_kelamin,
+                }));
+                setKtpScanInfo({ ok: true, ...json });
+            } else if (json.error) {
+                setKtpScanInfo({ ok: false, error: json.error });
+            }
+        } catch (err) {
+            console.error('KTP OCR failed', err);
+            setKtpScanInfo({ ok: false, error: 'Gagal memindai foto KTP.' });
+        } finally {
+            setAnalyzingKtp(false);
         }
     };
 
@@ -1053,6 +1105,21 @@ function CustomerRegistrationForm() {
                                                     Ukuran: <span className="line-through text-gray-400">{formatFileSize(compressionInfo.foto_ktp.originalSize)}</span> ➔ <strong className="text-emerald-600">{formatFileSize(compressionInfo.foto_ktp.compressedSize)}</strong>
                                                 </p>
                                             )}
+                                        </div>
+                                    )}
+
+                                    {analyzingKtp && (
+                                        <div className="flex items-center gap-2 py-2 px-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-700">
+                                            <Loader2 size={14} className="animate-spin" />
+                                            <span>Membaca NIK &amp; data KTP dengan AI...</span>
+                                        </div>
+                                    )}
+
+                                    {ktpScanInfo && !analyzingKtp && (
+                                        <div className={`p-2.5 rounded-xl border text-xs ${ktpScanInfo.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
+                                            {ktpScanInfo.ok
+                                                ? `AI KTP OCR aktif: NIK ${ktpScanInfo.nik || '-'} • ${ktpScanInfo.nama || 'Terisi otomatis'}`
+                                                : ktpScanInfo.error}
                                         </div>
                                     )}
                                 </div>

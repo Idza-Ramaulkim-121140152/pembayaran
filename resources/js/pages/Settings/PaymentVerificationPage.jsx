@@ -148,6 +148,7 @@ export default function PaymentVerificationPage() {
     const [showOpenRouterKey, setShowOpenRouterKey] = useState(false);
     const [showGeminiKey, setShowGeminiKey] = useState(false);
     const [showOpenAiKey, setShowOpenAiKey] = useState(false);
+    const [aiUsage, setAiUsage] = useState(null);
 
     // Modals
     const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
@@ -273,7 +274,7 @@ export default function PaymentVerificationPage() {
                 statusParam = 'all';
             }
 
-            const [configResponse, capturesResponse] = await Promise.all([
+            const [configResponse, capturesResponse, aiUsageResponse] = await Promise.all([
                 paymentVerificationService.getConfig(),
                 paymentVerificationService.getCaptures({
                     status: statusParam,
@@ -285,7 +286,14 @@ export default function PaymentVerificationPage() {
                     source: source !== 'all' ? source : undefined,
                     confidence_level: confidence !== 'all' ? confidence : undefined,
                 }),
+                fetch('/api/billing/payment-verification/ai-usage?days=7', { headers: { Accept: 'application/json' } })
+                    .then((r) => (r.ok ? r.json() : null))
+                    .catch(() => null),
             ]);
+
+            if (aiUsageResponse?.data) {
+                setAiUsage(aiUsageResponse.data);
+            }
 
             const nextConfig = configResponse.data?.data || null;
             const capturePayload = capturesResponse.data?.data || {};
@@ -2003,6 +2011,22 @@ export default function PaymentVerificationPage() {
                                 </p>
                             </div>
 
+                            <div>
+                                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                                    Model OpenRouter Chat &amp; Ringkasan
+                                </label>
+                                <input
+                                    type="text"
+                                    value={config?.openrouter_chat_model || 'google/gemini-2.5-flash'}
+                                    onChange={(e) => setConfig((p) => ({ ...p, openrouter_chat_model: e.target.value }))}
+                                    placeholder="google/gemini-2.5-flash"
+                                    className="w-full text-xs rounded-xl border border-gray-300 p-2.5 bg-white font-mono"
+                                />
+                                <p className="text-[10px] text-gray-500 mt-0.5">
+                                    Dipakai untuk CS Jaga Malam, Draf Komplain, Penasihat Keuangan, &amp; Laporan Eksekutif.
+                                </p>
+                            </div>
+
                             <div className="sm:col-span-2">
                                 <label className="block text-xs font-semibold text-gray-700 mb-1 flex items-center justify-between">
                                     <span className="flex items-center gap-1.5 font-bold text-amber-700">
@@ -2038,6 +2062,46 @@ export default function PaymentVerificationPage() {
                                     OpenRouter AI membaca bukti transfer WhatsApp dengan model Gemini 2.5 Flash / GPT-4o-mini yang sangat akurat membaca struk dark mode maupun blur.
                                 </p>
                             </div>
+
+                            {aiUsage && (
+                                <div className="sm:col-span-2 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 space-y-2.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="text-xs font-bold text-indigo-900">
+                                            Monitoring Pemakaian OpenRouter (7 Hari Terakhir)
+                                        </span>
+                                        <span className="text-[11px] font-medium text-indigo-700">
+                                            Sukses: {aiUsage.success_rate}% • Rata-rata: {aiUsage.avg_duration_ms} ms
+                                        </span>
+                                    </div>
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                                        <div className="bg-white rounded-lg p-2 border border-indigo-100">
+                                            <div className="text-[10px] text-gray-500">Total Request</div>
+                                            <div className="font-bold text-gray-900">{aiUsage.total_calls}</div>
+                                        </div>
+                                        <div className="bg-white rounded-lg p-2 border border-indigo-100">
+                                            <div className="text-[10px] text-gray-500">Total Token</div>
+                                            <div className="font-bold text-gray-900">{Number(aiUsage.total_tokens || 0).toLocaleString('id-ID')}</div>
+                                        </div>
+                                        <div className="bg-white rounded-lg p-2 border border-indigo-100">
+                                            <div className="text-[10px] text-gray-500">Error</div>
+                                            <div className={`font-bold ${aiUsage.error_calls > 0 ? 'text-red-600' : 'text-emerald-600'}`}>{aiUsage.error_calls}</div>
+                                        </div>
+                                        <div className="bg-white rounded-lg p-2 border border-indigo-100">
+                                            <div className="text-[10px] text-gray-500">Estimasi Biaya</div>
+                                            <div className="font-bold text-gray-900">${Number(aiUsage.total_cost_usd || 0).toFixed(4)}</div>
+                                        </div>
+                                    </div>
+                                    {Array.isArray(aiUsage.by_feature) && aiUsage.by_feature.length > 0 && (
+                                        <div className="flex flex-wrap gap-1.5 pt-1">
+                                            {aiUsage.by_feature.map((item) => (
+                                                <span key={item.feature} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-indigo-100 text-[10px] text-gray-700">
+                                                    <strong>{item.feature}</strong>: {item.calls}x ({Number(item.total_tokens || 0).toLocaleString('id-ID')} tok)
+                                                </span>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
 
                             <div className="sm:col-span-2 border-t border-gray-100 pt-3">
                                 <label className="block text-xs font-semibold text-gray-700 mb-1 flex items-center justify-between">

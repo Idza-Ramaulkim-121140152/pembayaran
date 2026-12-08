@@ -118,6 +118,8 @@ function CustomerVerificationForm() {
     const [analyzingMac, setAnalyzingMac] = useState(false);
     const [detectedMac, setDetectedMac] = useState(null);
     const [macAnalysisMeta, setMacAnalysisMeta] = useState(null);
+    const [analyzingKtp, setAnalyzingKtp] = useState(false);
+    const [ktpScanInfo, setKtpScanInfo] = useState(null);
     const [installInventoryOptions, setInstallInventoryOptions] = useState({
         all_items: [],
         router_items: [],
@@ -847,6 +849,46 @@ function CustomerVerificationForm() {
         }
     };
 
+    const handleScanKtpPhoto = async (file) => {
+        if (!file) return;
+        setAnalyzingKtp(true);
+        setKtpScanInfo(null);
+        try {
+            const compressedResult = await compressImage(file, {
+                maxWidth: 1600,
+                maxHeight: 1600,
+                quality: 0.85,
+            });
+            const body = new FormData();
+            body.append('photo', compressedResult.file || file);
+            const res = await fetch('/api/customer-verification/scan-ktp', {
+                method: 'POST',
+                headers: {
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '',
+                },
+                body,
+            });
+            const json = await res.json();
+            if (json.success) {
+                setFormData((prev) => ({
+                    ...prev,
+                    contract_ktp_number: json.nik || prev.contract_ktp_number,
+                    nama: prev.nama || json.nama || prev.nama,
+                    gender: prev.gender || json.jenis_kelamin || prev.gender,
+                    address: prev.address || json.alamat || prev.address,
+                }));
+                setKtpScanInfo({ ok: true, ...json });
+            } else {
+                setKtpScanInfo({ ok: false, error: json.error || 'Data KTP tidak terbaca.' });
+            }
+        } catch (err) {
+            console.error('KTP OCR failed', err);
+            setKtpScanInfo({ ok: false, error: 'Gagal memindai KTP.' });
+        } finally {
+            setAnalyzingKtp(false);
+        }
+    };
+
     const closeInstallationPaymentFlow = () => {
         setInstallationPaymentModal({ open: false });
         setOtherReceiverModal({ open: false, selectedReceiver: null });
@@ -1547,9 +1589,26 @@ function CustomerVerificationForm() {
                         )}
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">
-                                    Nomor KTP
-                                </label>
+                                <div className="flex items-center justify-between mb-1">
+                                    <label className="block text-sm font-medium text-gray-700">
+                                        Nomor KTP
+                                    </label>
+                                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 cursor-pointer transition">
+                                        {analyzingKtp ? <Loader2 size={13} className="animate-spin" /> : <Scan size={13} />}
+                                        {analyzingKtp ? 'Membaca KTP...' : 'Scan KTP (AI)'}
+                                        <input
+                                            type="file"
+                                            accept="image/*"
+                                            className="sr-only"
+                                            disabled={analyzingKtp}
+                                            onChange={(e) => {
+                                                const file = e.target.files?.[0];
+                                                if (file) handleScanKtpPhoto(file);
+                                                e.target.value = '';
+                                            }}
+                                        />
+                                    </label>
+                                </div>
                                 <input
                                     type="text"
                                     name="contract_ktp_number"
@@ -1558,6 +1617,13 @@ function CustomerVerificationForm() {
                                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                                     placeholder="Nomor KTP pelanggan"
                                 />
+                                {ktpScanInfo && (
+                                    <p className={`mt-1 text-xs ${ktpScanInfo.ok ? 'text-emerald-700' : 'text-red-600'}`}>
+                                        {ktpScanInfo.ok
+                                            ? `AI KTP OCR: ${ktpScanInfo.nik || '-'} (${ktpScanInfo.nama || 'Nama terisi'})`
+                                            : ktpScanInfo.error}
+                                    </p>
+                                )}
                             </div>
                             <div className="md:col-span-2 bg-purple-50/60 p-4 rounded-xl border border-purple-200 space-y-3">
                                 <div className="flex items-center justify-between">

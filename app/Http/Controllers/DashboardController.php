@@ -6795,9 +6795,8 @@ class DashboardController extends Controller
         }
 
         try {
-            $config = app(PaymentVerificationConfigService::class)->getConfig();
-            $apiKey = trim((string) ($config['openrouter_api_key'] ?? ''));
-            if ($apiKey === '') {
+            $openRouter = app(\App\Services\OpenRouterService::class);
+            if (!$openRouter->isConfigured()) {
                 return $assistantPayload;
             }
 
@@ -6824,33 +6823,23 @@ class DashboardController extends Controller
                     'operational_spending_budget' => $summary['operational_spending_budget'] ?? 0,
                 ]);
 
-            $response = \Illuminate\Support\Facades\Http::timeout(8)
-                ->withHeaders([
-                    'Authorization' => 'Bearer ' . $apiKey,
-                    'Content-Type' => 'application/json',
-                ])
-                ->post('https://openrouter.ai/api/v1/chat/completions', [
-                    'model' => 'google/gemini-2.5-flash',
-                    'max_tokens' => 450,
-                    'response_format' => ['type' => 'json_object'],
-                    'messages' => [['role' => 'user', 'content' => $prompt]],
-                ]);
+            $res = $openRouter->chatJson($prompt, 'financial_advisor', [
+                'timeout' => 8,
+                'max_tokens' => 450,
+            ]);
 
-            if ($response->successful()) {
-                $raw = (string) data_get($response->json(), 'choices.0.message.content', '');
-                $decoded = json_decode($raw, true);
-                if (is_array($decoded) && !empty($decoded['headline'])) {
-                    $override = [
-                        'model' => 'google/gemini-2.5-flash',
-                        'headline' => (string) $decoded['headline'],
-                    ];
-                    if (!empty($decoded['recommended_actions']) && is_array($decoded['recommended_actions'])) {
-                        $override['recommended_actions'] = array_values(array_slice($decoded['recommended_actions'], 0, 3));
-                    }
-                    \Illuminate\Support\Facades\Cache::put($cacheKey, $override, now()->addMinutes(30));
-
-                    return array_merge($assistantPayload, $override);
+            if ($res['ok'] && is_array($res['data']) && !empty($res['data']['headline'])) {
+                $decoded = $res['data'];
+                $override = [
+                    'model' => $res['model'] ?: $openRouter->getChatModel(),
+                    'headline' => (string) $decoded['headline'],
+                ];
+                if (!empty($decoded['recommended_actions']) && is_array($decoded['recommended_actions'])) {
+                    $override['recommended_actions'] = array_values(array_slice($decoded['recommended_actions'], 0, 3));
                 }
+                \Illuminate\Support\Facades\Cache::put($cacheKey, $override, now()->addMinutes(30));
+
+                return array_merge($assistantPayload, $override);
             }
         } catch (\Throwable) {
             // Fallback silently to deterministic assistant

@@ -35,6 +35,9 @@ class PaymentVerificationConfigService
         if (empty($config['openrouter_model'])) {
             $config['openrouter_model'] = (string) config('services.openrouter.payment_vision_model', 'google/gemini-2.5-flash');
         }
+        if (empty($config['openrouter_chat_model'])) {
+            $config['openrouter_chat_model'] = (string) config('services.openrouter.chat_model', 'google/gemini-2.5-flash');
+        }
         if (empty($config['ai_provider']) || $config['ai_provider'] === 'gemini') {
             $config['ai_provider'] = 'openrouter';
         }
@@ -84,6 +87,9 @@ class PaymentVerificationConfigService
         }
         if (array_key_exists('openrouter_model', $payload) && !empty($payload['openrouter_model'])) {
             $current['openrouter_model'] = trim((string) $payload['openrouter_model']);
+        }
+        if (array_key_exists('openrouter_chat_model', $payload) && !empty($payload['openrouter_chat_model'])) {
+            $current['openrouter_chat_model'] = trim((string) $payload['openrouter_chat_model']);
         }
         if (array_key_exists('destination_whitelist', $payload)) {
             $current['destination_whitelist'] = $payload['destination_whitelist'];
@@ -154,6 +160,7 @@ class PaymentVerificationConfigService
             'ai_provider' => 'openrouter',
             'openrouter_api_key' => (string) config('services.openrouter.api_key', ''),
             'openrouter_model' => (string) config('services.openrouter.payment_vision_model', 'google/gemini-2.5-flash'),
+            'openrouter_chat_model' => (string) config('services.openrouter.chat_model', 'google/gemini-2.5-flash'),
             'gemini_api_key' => (string) config('services.gemini.api_key', ''),
             'gemini_model' => (string) config('services.gemini.payment_vision_model', 'gemini-2.5-flash'),
             'openai_api_key' => (string) config('services.openai.api_key', ''),

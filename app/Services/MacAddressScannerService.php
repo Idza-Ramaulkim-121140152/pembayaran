@@ -29,7 +29,16 @@ class MacAddressScannerService
             'source' => 'none',
         ];
 
-        // 1. Try OpenAI Vision if API key is configured
+        // 1. Try OpenRouter Vision first (no separate OpenAI key needed)
+        $openRouter = app(OpenRouterService::class);
+        if ($openRouter->isConfigured()) {
+            $orResult = $this->analyzeWithOpenRouterVision($file, $openRouter);
+            if (!empty($orResult['mac_address']) || !empty($orResult['serial_number']) || !empty($orResult['device_model'])) {
+                return $orResult;
+            }
+        }
+
+        // 2. Fallback: OpenAI Vision if OpenAI API key is configured
         $apiKey = (string) config('services.openai.api_key', '');
         if ($apiKey !== '') {
             $visionResult = $this->analyzeWithOpenAiVision($file, $apiKey);
@@ -38,8 +47,66 @@ class MacAddressScannerService
             }
         }
 
-        // 2. Fallback: Local extraction
+        // 3. Fallback: Local extraction
         return $result;
+    }
+
+    protected function analyzeWithOpenRouterVision(UploadedFile|string $file, OpenRouterService $openRouter): array
+    {
+        $empty = [
+            'success' => false,
+            'mac_address' => null,
+            'serial_number' => null,
+            'device_model' => null,
+            'raw_text' => null,
+            'confidence' => 0,
+            'source' => 'openrouter_vision',
+        ];
+
+        try {
+            $path = $file instanceof UploadedFile ? $file->getRealPath() : $file;
+            if (!$path || !file_exists($path)) {
+                return $empty;
+            }
+
+            $mimeType = $file instanceof UploadedFile
+                ? ($file->getMimeType() ?: 'image/jpeg')
+                : (mime_content_type($path) ?: 'image/jpeg');
+            $base64 = base64_encode(file_get_contents($path));
+
+            $prompt = 'Inspect this photo of a network router/ONT sticker or label. '
+                . 'Extract the following fields as valid JSON only (no markdown): '
+                . '{"mac_address":"XX:XX:XX:XX:XX:XX or null","serial_number":"string or null","device_model":"string or null","raw_text":"short visible label summary","confidence":0-100}. '
+                . 'If multiple MACs exist (WAN/LAN/WLAN), prioritize WAN/PON/Base MAC. Format MAC uppercase with colons.';
+
+            $res = $openRouter->visionJson($prompt, $base64, $mimeType, 'router_mac_ocr', [
+                'timeout' => 25,
+                'max_tokens' => 350,
+            ]);
+
+            if (!$res['ok'] || !is_array($res['data'])) {
+                return $empty;
+            }
+
+            $parsed = $res['data'];
+            $mac = $this->normalizeMac($parsed['mac_address'] ?? null);
+            $sn = isset($parsed['serial_number']) ? trim((string) $parsed['serial_number']) : null;
+            $model = isset($parsed['device_model']) ? trim((string) $parsed['device_model']) : null;
+
+            return [
+                'success' => (bool) ($mac || $sn || $model),
+                'mac_address' => $mac,
+                'serial_number' => $sn !== '' ? $sn : null,
+                'device_model' => $model !== '' ? $model : null,
+                'raw_text' => (string) ($parsed['raw_text'] ?? $res['raw_text'] ?? ''),
+                'confidence' => (int) ($parsed['confidence'] ?? ($mac ? 90 : 60)),
+                'source' => 'openrouter_vision',
+                'model' => $res['model'],
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('OpenRouter MAC vision scan failed: ' . $e->getMessage());
+            return $empty;
+        }
     }
 
     /**

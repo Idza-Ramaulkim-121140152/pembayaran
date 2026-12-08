@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AreaOutageIncident;
 use App\Models\Complaint;
 use App\Models\Customer;
 use App\Models\FinancialTransaction;
@@ -11,6 +12,7 @@ use App\Models\NotificationLog;
 use App\Models\Pengeluaran;
 use App\Models\SiteSetting;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
@@ -179,7 +181,12 @@ class ExecutiveDailyReportService
         $activeCustomersCount = Customer::query()->where('is_active', true)->count();
         $onlinePPPoECount = Customer::query()->where('is_active', true)->where('is_service_isolated', false)->count();
 
-        return [
+        // 7. Analitik Cerdas: Area Gangguan Berulang, Risiko Churn, Anomali Pengeluaran, & Narasi AI
+        $recurringOutageAreas = $this->detectRecurringOutageAreas($targetDate);
+        $churnRiskCustomers = $this->detectChurnRiskCustomers($targetDate);
+        $expenseAnomaly = $this->detectExpenseAnomaly($targetDate, $totalExpense);
+
+        $reportData = [
             'date' => $targetDate,
             'date_formatted' => $this->formatIndonesianDate($targetDate),
             'total_income' => $totalIncome,
@@ -205,7 +212,182 @@ class ExecutiveDailyReportService
             'router_status' => $routerStatus,
             'active_customers' => $activeCustomersCount,
             'online_pppoe' => $onlinePPPoECount,
+            'recurring_outage_areas' => $recurringOutageAreas,
+            'churn_risk_customers' => $churnRiskCustomers,
+            'expense_anomaly' => $expenseAnomaly,
         ];
+
+        $reportData['ai_executive_summary'] = $this->generateAiExecutiveSummary($reportData);
+
+        return $reportData;
+    }
+
+    protected function detectRecurringOutageAreas(Carbon $targetDate): array
+    {
+        try {
+            if (!Schema::hasTable('area_outage_incidents')) {
+                return [];
+            }
+
+            $since = $targetDate->copy()->subDays(30)->startOfDay();
+
+            return AreaOutageIncident::query()
+                ->select('area_code', DB::raw('COUNT(*) as incident_count'))
+                ->where('created_at', '>=', $since)
+                ->whereNotNull('area_code')
+                ->groupBy('area_code')
+                ->havingRaw('COUNT(*) >= 2')
+                ->orderByDesc('incident_count')
+                ->limit(3)
+                ->get()
+                ->map(fn ($row) => [
+                    'area_code' => $row->area_code,
+                    'count' => (int) $row->incident_count,
+                ])
+                ->values()
+                ->all();
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    protected function detectChurnRiskCustomers(Carbon $targetDate): array
+    {
+        try {
+            $since = $targetDate->copy()->subDays(30)->startOfDay();
+
+            $unpaidCounts = Invoice::query()
+                ->select('customer_id', DB::raw('COUNT(*) as cnt'))
+                ->whereIn('status', ['unpaid', 'pending', 'overdue'])
+                ->groupBy('customer_id')
+                ->pluck('cnt', 'customer_id');
+
+            $complaintCounts = Complaint::query()
+                ->select('customer_id', DB::raw('COUNT(*) as cnt'))
+                ->where('created_at', '>=', $since)
+                ->whereNotNull('customer_id')
+                ->groupBy('customer_id')
+                ->pluck('cnt', 'customer_id');
+
+            $candidateIds = collect($unpaidCounts->keys())
+                ->merge($complaintCounts->keys())
+                ->unique()
+                ->values()
+                ->all();
+
+            if (empty($candidateIds)) {
+                return [];
+            }
+
+            $customers = Customer::query()
+                ->where('is_active', true)
+                ->whereIn('id', $candidateIds)
+                ->get(['id', 'name', 'area_code', 'is_service_isolated']);
+
+            $scored = [];
+            foreach ($customers as $cust) {
+                $unpaid = (int) ($unpaidCounts[$cust->id] ?? 0);
+                $complaints = (int) ($complaintCounts[$cust->id] ?? 0);
+                $isolated = (bool) $cust->is_service_isolated;
+
+                $score = ($unpaid * 2) + ($complaints * 2) + ($isolated ? 2 : 0);
+                if ($score < 4) {
+                    continue;
+                }
+
+                $reasons = [];
+                if ($isolated) {
+                    $reasons[] = 'terisolir';
+                }
+                if ($unpaid >= 2) {
+                    $reasons[] = "{$unpaid} tagihan belum lunas";
+                }
+                if ($complaints >= 2) {
+                    $reasons[] = "{$complaints} komplain 30hr";
+                }
+
+                $scored[] = [
+                    'id' => $cust->id,
+                    'name' => $cust->name,
+                    'area_code' => $cust->area_code,
+                    'score' => $score,
+                    'reasons' => implode(', ', $reasons),
+                ];
+            }
+
+            usort($scored, fn ($a, $b) => $b['score'] <=> $a['score']);
+
+            return array_slice($scored, 0, 5);
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    protected function detectExpenseAnomaly(Carbon $targetDate, float $todayExpense): array
+    {
+        try {
+            $start = $targetDate->copy()->subDays(30)->startOfDay();
+            $end = $targetDate->copy()->subDay()->endOfDay();
+
+            $avgDaily = (float) FinancialTransaction::query()
+                ->where('type', 'expense')
+                ->where('status', FinancialTransaction::STATUS_CONFIRMED)
+                ->whereBetween('transaction_date', [$start->toDateString(), $end->toDateString()])
+                ->selectRaw('COALESCE(SUM(amount), 0) / 30 as avg_daily')
+                ->value('avg_daily');
+
+            $isAnomaly = $avgDaily > 0 && $todayExpense >= 200000 && $todayExpense > ($avgDaily * 1.8);
+
+            return [
+                'is_anomaly' => $isAnomaly,
+                'avg_daily_30d' => round($avgDaily, 0),
+                'ratio' => $avgDaily > 0 ? round($todayExpense / $avgDaily, 1) : null,
+            ];
+        } catch (\Throwable) {
+            return [
+                'is_anomaly' => false,
+                'avg_daily_30d' => 0,
+                'ratio' => null,
+            ];
+        }
+    }
+
+    protected function generateAiExecutiveSummary(array $data): ?string
+    {
+        try {
+            $openRouter = app(OpenRouterService::class);
+            if (!$openRouter->isConfigured()) {
+                return null;
+            }
+
+            $payload = [
+                'income' => $data['total_income'],
+                'expense' => $data['total_expense'],
+                'closing_balance' => $data['closing_balance'],
+                'unpaid_count' => $data['unpaid_count'],
+                'unpaid_amount' => $data['unpaid_amount'],
+                'complaints_today' => $data['complaints_today'],
+                'pending_complaints' => $data['pending_complaints'],
+                'recurring_outage_areas' => $data['recurring_outage_areas'],
+                'churn_risk_customers' => $data['churn_risk_customers'],
+                'expense_anomaly' => $data['expense_anomaly'],
+            ];
+
+            $prompt = "Anda adalah Asisten AI Pemilik ISP Rumah Kita Net. Buat ringkasan analisis eksekutif singkat (maksimal 3 kalimat padat dalam Bahasa Indonesia) untuk WhatsApp pemilik berdasarkan data hari ini. Kembalikan JSON valid saja: {\"summary\":\"...\"}.\nData: "
+                . json_encode($payload, JSON_UNESCAPED_UNICODE);
+
+            $res = $openRouter->chatJson($prompt, 'executive_daily_report', [
+                'timeout' => 15,
+                'max_tokens' => 300,
+            ]);
+
+            if ($res['ok'] && !empty($res['data']['summary'])) {
+                return trim((string) $res['data']['summary']);
+            }
+        } catch (\Throwable) {
+        }
+
+        return null;
     }
 
     /**
@@ -253,8 +435,38 @@ class ExecutiveDailyReportService
             "• Masih Menunggu (Pending): {$data['pending_complaints']} tiket\n\n" .
             "⚡ *JARINGAN & SERVER*\n" .
             "• Router {$data['router_name']}: " . (strtoupper($data['router_status']) === 'UP' ? "Normal (Online)" : "Peringatan (Cek Fisik)") . "\n" .
-            "• Pelanggan Aktif: {$data['active_customers']} user ({$data['online_pppoe']} aktif online)\n\n" .
-            "Semua sistem tercatat otomatis. Selamat beristirahat, Pak!\n\n" .
+            "• Pelanggan Aktif: {$data['active_customers']} user ({$data['online_pppoe']} aktif online)\n\n";
+
+        $hasInsights = !empty($data['ai_executive_summary'])
+            || !empty($data['recurring_outage_areas'])
+            || !empty($data['churn_risk_customers'])
+            || !empty($data['expense_anomaly']['is_anomaly']);
+
+        if ($hasInsights) {
+            $message .= "🤖 *ANALISIS & PREDIKSI OPERASIONAL*\n";
+            if (!empty($data['ai_executive_summary'])) {
+                $message .= "• Ringkasan AI: {$data['ai_executive_summary']}\n";
+            }
+            if (!empty($data['recurring_outage_areas'])) {
+                $areas = collect($data['recurring_outage_areas'])
+                    ->map(fn ($a) => "{$a['area_code']} ({$a['count']}x/30hr)")
+                    ->implode(', ');
+                $message .= "• Area Gangguan Berulang: {$areas}\n";
+            }
+            if (!empty($data['churn_risk_customers'])) {
+                $risks = collect($data['churn_risk_customers'])
+                    ->map(fn ($c) => "{$c['name']} ({$c['reasons']})")
+                    ->implode('; ');
+                $message .= "• Risiko Churn Pelanggan: {$risks}\n";
+            }
+            if (!empty($data['expense_anomaly']['is_anomaly'])) {
+                $avgFmt = 'Rp ' . number_format((float) $data['expense_anomaly']['avg_daily_30d'], 0, ',', '.');
+                $message .= "• Anomali Pengeluaran: Hari ini {$data['expense_anomaly']['ratio']}x di atas rata-rata harian ({$avgFmt})\n";
+            }
+            $message .= "\n";
+        }
+
+        $message .= "Semua sistem tercatat otomatis. Selamat beristirahat, Pak!\n\n" .
             "[Laporan Eksekutif Otomatis Sistem]";
 
         return $message;

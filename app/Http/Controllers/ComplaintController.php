@@ -375,4 +375,13 @@ class ComplaintController extends Controller
             'complaint' => $complaint->fresh(['customer', 'assignee', 'events.creator']),
         ]);
     }
+
+    public function aiDraft(Complaint $complaint, \App\Services\ComplaintAiService $complaintAiService)
+    {
+        $result = $complaintAiService->classifyAndDraft($complaint);
+
+        return response()->json([
+            'data' => $result,
+        ]);
+    }
 }

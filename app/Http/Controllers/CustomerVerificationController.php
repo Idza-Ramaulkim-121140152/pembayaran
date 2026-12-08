@@ -99,6 +99,21 @@ class CustomerVerificationController extends Controller
     }
 
     /**
+     * Analyze KTP photo using OpenRouter Vision to extract NIK, name, gender, and address
+     */
+    public function scanKtpPhoto(Request $request)
+    {
+        $request->validate([
+            'photo' => 'required|image|max:10240',
+        ]);
+
+        $file = $request->file('photo');
+        $result = app(\App\Services\KtpOcrService::class)->analyzePhoto($file);
+
+        return response()->json($result);
+    }
+
+    /**
      * Register a new customer in-app and sync to Google Sheets
      */
     public function registerCustomer(Request $request)

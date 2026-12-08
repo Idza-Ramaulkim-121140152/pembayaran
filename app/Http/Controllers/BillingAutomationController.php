@@ -118,12 +118,23 @@ class BillingAutomationController extends Controller
         ]);
     }
 
+    public function aiUsageStats(Request $request)
+    {
+        $days = max(1, min(90, (int) $request->query('days', 7)));
+        $summary = app(\App\Services\OpenRouterService::class)->getMonitoringSummary($days);
+
+        return response()->json([
+            'data' => $summary,
+        ]);
+    }
+
     public function updatePaymentVerificationConfig(Request $request)
     {
         $validated = $request->validate([
             'ai_provider' => 'sometimes|nullable|string|max:40',
             'openrouter_api_key' => 'sometimes|nullable|string|max:255',
             'openrouter_model' => 'sometimes|nullable|string|max:120',
+            'openrouter_chat_model' => 'sometimes|nullable|string|max:120',
             'gemini_api_key' => 'sometimes|nullable|string|max:255',
             'gemini_model' => 'sometimes|nullable|string|max:120',
             'openai_api_key' => 'sometimes|nullable|string|max:255',

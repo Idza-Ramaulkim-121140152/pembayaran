@@ -2,8 +2,10 @@
 
 namespace App\Services;
 
+use App\Models\AreaOutageIncident;
 use App\Models\Complaint;
 use App\Models\Customer;
+use App\Models\Invoice;
 use App\Models\NotificationLog;
 use App\Models\SiteSetting;
 use Carbon\Carbon;
@@ -99,27 +101,54 @@ class WhatsAppNightSupportService
             ];
         }
 
-        // 4. Identifikasi Pelanggan via CustomerResolutionService
+        // 4. Identifikasi Pelanggan via CustomerResolutionService & kumpulkan konteks nyata DB
         $customer = $this->resolveCustomer($senderPhone, $senderLid, $senderName);
         $customerDisplayName = $customer?->name ?: ($senderName ?: 'Pelanggan');
+        $context = $this->gatherCustomerContext($customer);
 
-        // 5. Buat Tiket Komplain Formal (Status: Pending)
+        $contextReason = 'guest';
         $complaint = null;
         $ticketNumber = null;
-        if ($customer) {
-            $complaint = $this->createComplaintTicket($customer, $messageText, $senderPhone);
+        $aiAnalysis = null;
+
+        if ($customer && ($context['is_service_isolated'] ?? false)) {
+            $contextReason = 'isolated';
+        } elseif ($customer && !empty($context['area_outage'])) {
+            $contextReason = 'area_outage';
+        } else {
+            if ($customer) {
+                $contextReason = 'individual_ticket';
+            }
+        }
+
+        // 5. Jika AI terkonfigurasi, analisis niat & ringkasan gejala terlebih dahulu
+        $aiAnalysis = $this->analyzeWithOpenRouter($customerDisplayName, $messageText, $context, $contextReason);
+
+        // 6. Buat Tiket Komplain Formal hanya jika bukan isolir/gangguan massal area
+        if ($customer && $contextReason === 'individual_ticket') {
+            $complaint = $this->createComplaintTicket(
+                $customer,
+                $messageText,
+                $senderPhone,
+                $aiAnalysis['priority'] ?? null,
+                $aiAnalysis['category'] ?? null,
+                $aiAnalysis['symptom_summary'] ?? null
+            );
             $ticketNumber = $complaint->ticket_number ?? ('TCK-' . $complaint->id);
         }
 
-        // 6. Susun Pesan Respon Ramah & Panduan Mandiri Sementara
-        $replyMessage = $this->buildNightResponse(
+        // 7. Susun Pesan Respon Cerdas berbasis Konteks Pelanggan
+        $replyMessage = $this->buildContextAwareReply(
             $customerDisplayName,
             $messageText,
             $ticketNumber,
-            $customer
+            $customer,
+            $context,
+            $contextReason,
+            $aiAnalysis
         );
 
-        // 7. Kirim balasan ke nomor WhatsApp pelanggan
+        // 8. Kirim balasan ke nomor WhatsApp pelanggan
         $targetPhone = $senderPhone ?: $senderLid;
         $sendSuccess = $this->sendWhatsAppReply($targetPhone, $replyMessage);
         if (!$sendSuccess && $cleanPhone !== '') {
@@ -132,6 +161,7 @@ class WhatsAppNightSupportService
             'customer_name' => $customerDisplayName,
             'ticket_id' => $complaint?->id,
             'ticket_number' => $ticketNumber,
+            'context_reason' => $contextReason,
             'send_success' => $sendSuccess,
             'reply_preview' => mb_substr($replyMessage, 0, 150) . '...',
         ];
@@ -174,10 +204,144 @@ class WhatsAppNightSupportService
     }
 
     /**
+     * Kumpulkan konteks nyata pelanggan dari database (isolir, tagihan, gangguan area, ONT).
+     */
+    protected function gatherCustomerContext(?Customer $customer): array
+    {
+        if (!$customer) {
+            return [
+                'is_service_isolated' => false,
+                'due_date' => null,
+                'unpaid_invoice' => null,
+                'area_outage' => null,
+                'onu_status' => null,
+            ];
+        }
+
+        $unpaidInvoiceData = null;
+        try {
+            $unpaidInvoice = Invoice::query()
+                ->where('customer_id', $customer->id)
+                ->whereIn('status', ['unpaid', 'pending', 'overdue'])
+                ->latest('id')
+                ->first();
+
+            if ($unpaidInvoice) {
+                $unpaidInvoiceData = [
+                    'id' => $unpaidInvoice->id,
+                    'amount' => (int) $unpaidInvoice->amount,
+                    'due_date' => $unpaidInvoice->due_date?->format('Y-m-d'),
+                    'invoice_url' => $unpaidInvoice->invoice_link
+                        ? url('/invoice/' . $unpaidInvoice->invoice_link)
+                        : null,
+                ];
+            }
+        } catch (\Throwable) {
+        }
+
+        $areaOutageData = null;
+        try {
+            if (!empty($customer->area_code)) {
+                $incident = AreaOutageIncident::query()
+                    ->where('area_code', $customer->area_code)
+                    ->whereNull('resolved_at')
+                    ->whereIn('status', ['alerted', 'in_progress', 'investigating', 'open'])
+                    ->latest('id')
+                    ->first();
+
+                if ($incident) {
+                    $areaOutageData = [
+                        'id' => $incident->id,
+                        'area_code' => $incident->area_code,
+                        'status' => $incident->status,
+                        'incident_type_label' => $incident->incident_type_label ?? $incident->incident_type,
+                        'notes' => $incident->incident_notes,
+                    ];
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        $onuStatusData = null;
+        try {
+            if ($customer->olt_onu_id && method_exists($customer, 'oltOnu')) {
+                $onu = $customer->oltOnu()->first();
+                if ($onu) {
+                    $onuStatusData = [
+                        'status' => $onu->status ?? null,
+                        'rx_power' => $onu->rx_power ?? null,
+                    ];
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        return [
+            'is_service_isolated' => (bool) $customer->is_service_isolated,
+            'due_date' => $customer->due_date?->format('Y-m-d'),
+            'area_code' => $customer->area_code,
+            'odp' => $customer->resolved_odp_name ?? $customer->odp,
+            'unpaid_invoice' => $unpaidInvoiceData,
+            'area_outage' => $areaOutageData,
+            'onu_status' => $onuStatusData,
+        ];
+    }
+
+    /**
+     * Panggil OpenRouter untuk klasifikasi gejala & susun balasan kontekstual berbasis fakta DB.
+     */
+    protected function analyzeWithOpenRouter(
+        string $customerName,
+        string $messageText,
+        array $context,
+        string $contextReason
+    ): ?array {
+        try {
+            $openRouter = app(OpenRouterService::class);
+            if (!$openRouter->isConfigured()) {
+                return null;
+            }
+
+            $prompt = "Anda adalah CS AI Mode Jaga Malam ISP Rumah Kita Net (pukul 21:00-08:00 WIB). "
+                . "Analisis pesan pelanggan dan fakta database berikut, lalu kembalikan JSON valid saja (tanpa markdown):\n"
+                . '{"category":"gangguan|tagihan|lainnya","priority":"high|medium|low","symptom_summary":"ringkasan gejala 1 kalimat untuk teknisi pagi","reply_message":"balasan WhatsApp ramah dalam Bahasa Indonesia"} '
+                . "\nAturan ketat:\n"
+                . "1. Jika context_reason == 'isolated', jelaskan bahwa layanan sedang dalam status ISOLIR/terbatas karena tagihan belum lunas, sebutkan nominal & link invoice dari konteks jika ada, dan JANGAN menyuruh restart modem.\n"
+                . "2. Jika context_reason == 'area_outage', jelaskan bahwa di area pelanggan memang terdeteksi gangguan massal aktif dan tim sedang memantau/menanganinya.\n"
+                . "3. Jika context_reason == 'individual_ticket', berikan panduan cek lampu LOS/restart modem dan beri tahu tim teknisi akan menindaklanjuti mulai 08:00 WIB.\n"
+                . "4. Gunakan HANYA data/angka/link yang ada di konteks.\n"
+                . "\nData: " . json_encode([
+                    'customer_name' => $customerName,
+                    'context_reason' => $contextReason,
+                    'message' => $messageText,
+                    'context' => $context,
+                ], JSON_UNESCAPED_UNICODE);
+
+            $res = $openRouter->chatJson($prompt, 'wa_night_support', [
+                'timeout' => 12,
+                'max_tokens' => 550,
+            ]);
+
+            if ($res['ok'] && is_array($res['data'])) {
+                return $res['data'];
+            }
+        } catch (\Throwable) {
+        }
+
+        return null;
+    }
+
+    /**
      * Otomatis membuat tiket keluhan di database complaints dengan SLA prioritas.
      */
-    protected function createComplaintTicket(Customer $customer, string $message, string $phone): Complaint
-    {
+    protected function createComplaintTicket(
+        Customer $customer,
+        string $message,
+        string $phone,
+        ?string $aiPriority = null,
+        ?string $aiCategory = null,
+        ?string $symptomSummary = null
+    ): Complaint {
         $lowerMsg = strtolower($message);
         $isHighPriority = str_contains($lowerMsg, 'los') ||
             str_contains($lowerMsg, 'merah') ||
@@ -185,15 +349,24 @@ class WhatsAppNightSupportService
             str_contains($lowerMsg, 'mati total') ||
             str_contains($lowerMsg, 'modem mati');
 
-        $priority = $isHighPriority ? 'high' : 'medium';
+        $priority = in_array($aiPriority, ['high', 'medium', 'low'], true)
+            ? $aiPriority
+            : ($isHighPriority ? 'high' : 'medium');
+        $category = in_array($aiCategory, ['gangguan', 'tagihan', 'lainnya'], true)
+            ? $aiCategory
+            : 'gangguan';
         $now = now();
+
+        $formattedMessage = $symptomSummary
+            ? "[Ringkasan AI: {$symptomSummary}]\n\nPesan asli pelanggan:\n{$message}"
+            : $message;
 
         /** @var Complaint $complaint */
         $complaint = Complaint::create([
             'customer_id' => $customer->id,
             'subject' => "[Jaga Malam WA] Komplain dari {$customer->name}",
-            'message' => $message,
-            'category' => 'gangguan',
+            'message' => $formattedMessage,
+            'category' => $category,
             'status' => 'pending',
             'priority' => $priority,
             'opened_at' => $now,
@@ -218,6 +391,59 @@ class WhatsAppNightSupportService
         }
 
         return $complaint;
+    }
+
+    protected function buildContextAwareReply(
+        string $customerName,
+        string $messageText,
+        ?string $ticketNumber,
+        ?Customer $customer,
+        array $context,
+        string $contextReason,
+        ?array $aiAnalysis
+    ): string {
+        if ($contextReason === 'isolated') {
+            $invoice = $context['unpaid_invoice'] ?? null;
+            $invoiceText = $invoice
+                ? "💳 *Tagihan Belum Lunas:* Rp " . number_format((float) $invoice['amount'], 0, ',', '.')
+                    . (!empty($invoice['invoice_url']) ? "\n🔗 *Link Pembayaran:* {$invoice['invoice_url']}" : '') . "\n\n"
+                : '';
+
+            $aiBody = trim((string) ($aiAnalysis['reply_message'] ?? ''));
+            if ($aiBody !== '') {
+                return "Halo Kak *{$customerName}* 🌙\n\n{$aiBody}"
+                    . ($invoiceText !== '' && !str_contains($aiBody, 'http') ? "\n\n{$invoiceText}" : '');
+            }
+
+            return "Halo Kak *{$customerName}*, salam hangat dari *Rumah Kita Net* 🌙\n\n"
+                . "Setelah kami cek otomatis di sistem, koneksi Anda saat ini sedang dalam status *TERISOLIR sementara* karena ada tagihan yang melewati jatuh tempo.\n\n"
+                . $invoiceText
+                . "Jika pembayaran sudah dilakukan, layanan akan otomatis aktif kembali dalam beberapa menit setelah pembayaran terkonfirmasi.\n"
+                . "Apabila sudah bayar namun masih terkendala, silakan kirimkan bukti transfernya di chat ini agar dicek sistem ya Kak 🙏";
+        }
+
+        if ($contextReason === 'area_outage') {
+            $outage = $context['area_outage'];
+            $areaLabel = $outage['area_code'] ?? 'wilayah Anda';
+            $notes = !empty($outage['notes']) ? "\n📝 *Catatan NOC:* {$outage['notes']}" : '';
+            $aiBody = trim((string) ($aiAnalysis['reply_message'] ?? ''));
+            if ($aiBody !== '') {
+                return "Halo Kak *{$customerName}* 🌙\n\n{$aiBody}";
+            }
+
+            return "Halo Kak *{$customerName}*, salam hangat dari *Rumah Kita Net* 🌙\n\n"
+                . "Kami informasikan bahwa di area *{$areaLabel}* saat ini sedang terdeteksi *gangguan jaringan massal* ({$outage['incident_type_label']}).{$notes}\n\n"
+                . "Tim teknis kami sudah mencatat insiden area ini dan akan segera melakukan penanganan serta update berkala.\n"
+                . "Mohon maaf atas ketidaknyamanannya, terima kasih banyak atas kesabaran Kakak 🙏✨";
+        }
+
+        $aiBody = trim((string) ($aiAnalysis['reply_message'] ?? ''));
+        if ($aiBody !== '') {
+            $ticketSuffix = $ticketNumber ? "\n\n🎫 *No. Tiket:* #{$ticketNumber} (Menunggu tindak lanjut tim mulai pukul 08:00 WIB)" : '';
+            return $aiBody . (str_contains($aiBody, (string) $ticketNumber) ? '' : $ticketSuffix);
+        }
+
+        return $this->buildNightResponse($customerName, $messageText, $ticketNumber, $customer);
     }
 
     /**

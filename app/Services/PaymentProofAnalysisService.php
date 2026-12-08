@@ -233,7 +233,6 @@ PROMPT;
         string $prompt,
         array $config
     ): ?array {
-        $dataUri = 'data:' . $mimeType . ';base64,' . $imageData;
         $model = (string) ($config['openrouter_model'] ?? 'google/gemini-2.5-flash');
         if (empty($model)) {
             $model = 'google/gemini-2.5-flash';
@@ -246,57 +245,28 @@ PROMPT;
             'nvidia/nemotron-3.5-super-vl:free',
         ]));
 
-        foreach ($modelsToTry as $currentModel) {
-            try {
-                $response = Http::timeout(20)
-                    ->withHeaders([
-                        'Authorization' => 'Bearer ' . $apiKey,
-                        'HTTP-Referer' => 'https://rumahkitanet.my.id',
-                        'X-Title' => 'Rumah Kita Network',
-                        'Content-Type' => 'application/json',
-                    ])
-                    ->post('https://openrouter.ai/api/v1/chat/completions', [
-                        'model' => $currentModel,
-                        'max_tokens' => 1500,
-                        'response_format' => ['type' => 'json_object'],
-                        'messages' => [[
-                            'role' => 'user',
-                            'content' => [
-                                ['type' => 'text', 'text' => $prompt],
-                                ['type' => 'image_url', 'image_url' => ['url' => $dataUri]],
-                            ],
-                        ]],
-                    ]);
+        $res = app(OpenRouterService::class)->visionJson(
+            $prompt,
+            $imageData,
+            $mimeType,
+            'payment_proof_ocr',
+            [
+                'models' => $modelsToTry,
+                'timeout' => 20,
+                'max_tokens' => 1500,
+                'meta' => ['capture_id' => $capture->id],
+            ]
+        );
 
-                if (!$response->successful()) {
-                    $status = $response->status();
-                    $body = substr($response->body(), 0, 300);
-                    Log::warning("OpenRouter model {$currentModel} request failed (status {$status})", [
-                        'capture_id' => $capture->id,
-                        'status' => $status,
-                        'body' => $body,
-                    ]);
-                    $this->lastAiError = "OpenRouter ({$currentModel}) HTTP {$status}: {$body}";
-                    continue;
-                }
+        if ($res['ok'] && is_array($res['data'])) {
+            $result = $this->normalizeResult($res['data']);
+            $result['provider_used'] = 'openrouter';
+            $result['openrouter_model_used'] = $res['model'] ?: $model;
+            return $result;
+        }
 
-                $content = (string) data_get($response->json(), 'choices.0.message.content', '');
-                $decoded = $this->decodeJsonContent($content);
-                if (!is_array($decoded)) {
-                    continue;
-                }
-
-                $result = $this->normalizeResult($decoded);
-                $result['provider_used'] = 'openrouter';
-                $result['openrouter_model_used'] = $currentModel;
-                return $result;
-            } catch (\Throwable $exception) {
-                Log::warning("OpenRouter model {$currentModel} analysis failed: " . $exception->getMessage(), [
-                    'capture_id' => $capture->id,
-                    'error' => $exception->getMessage(),
-                ]);
-                $this->lastAiError = "OpenRouter error: " . $exception->getMessage();
-            }
+        if (!empty($res['error'])) {
+            $this->lastAiError = 'OpenRouter error: ' . $res['error'];
         }
 
         return null;

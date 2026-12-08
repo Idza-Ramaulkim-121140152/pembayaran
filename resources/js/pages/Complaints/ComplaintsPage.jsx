@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { 
     MessageSquare, Search, Filter, Clock, CheckCircle, AlertCircle,
     User, Phone, Calendar, ChevronDown, ChevronUp, X, Send, Eye,
-    Wifi, XCircle, RefreshCw
+    Wifi, XCircle, RefreshCw, Sparkles
 } from 'lucide-react';
 import apiClient from '../../services/api';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -41,6 +41,8 @@ function ComplaintsPage() {
         priority: '',
     });
     const [submitting, setSubmitting] = useState(false);
+    const [generatingAiDraft, setGeneratingAiDraft] = useState(false);
+    const [aiDraftMeta, setAiDraftMeta] = useState(null);
 
     useEffect(() => {
         fetchComplaints();
@@ -116,6 +118,30 @@ function ComplaintsPage() {
         setShowModal(false);
         setSelectedComplaint(null);
         setResponseForm({ status: '', admin_response: '', priority: '' });
+        setAiDraftMeta(null);
+    };
+
+    const handleGenerateAiDraft = async () => {
+        if (!selectedComplaint) return;
+        setGeneratingAiDraft(true);
+        setAiDraftMeta(null);
+        try {
+            const res = await apiClient.post(`/complaints/${selectedComplaint.id}/ai-draft`);
+            const draft = res.data?.data;
+            if (draft) {
+                setResponseForm((prev) => ({
+                    ...prev,
+                    priority: draft.priority || prev.priority,
+                    admin_response: draft.draft_reply || prev.admin_response,
+                }));
+                setAiDraftMeta(draft);
+            }
+        } catch (err) {
+            setError('Gagal membuat draf balasan AI');
+            console.error(err);
+        } finally {
+            setGeneratingAiDraft(false);
+        }
     };
 
     const handleUpdate = async (e) => {
@@ -566,7 +592,23 @@ function ComplaintsPage() {
                                     </div>
 
                                     <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-1">Balasan untuk Pelanggan</label>
+                                        <div className="flex items-center justify-between mb-1">
+                                            <label className="block text-sm font-medium text-gray-700">Balasan untuk Pelanggan</label>
+                                            <button
+                                                type="button"
+                                                onClick={handleGenerateAiDraft}
+                                                disabled={generatingAiDraft}
+                                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold transition disabled:opacity-50"
+                                            >
+                                                <Sparkles size={14} />
+                                                {generatingAiDraft ? 'Menyusun Draf...' : 'Buat Draf Balasan AI'}
+                                            </button>
+                                        </div>
+                                        {aiDraftMeta && (
+                                            <div className="mb-2 px-3 py-2 rounded-lg bg-indigo-50/70 border border-indigo-200 text-xs text-indigo-900">
+                                                <span className="font-semibold">Klasifikasi AI:</span> {aiDraftMeta.topic} • Prioritas {aiDraftMeta.priority?.toUpperCase()} — {aiDraftMeta.summary}
+                                            </div>
+                                        )}
                                         <textarea
                                             value={responseForm.admin_response}
                                             onChange={(e) => setResponseForm(prev => ({ ...prev, admin_response: e.target.value }))}
