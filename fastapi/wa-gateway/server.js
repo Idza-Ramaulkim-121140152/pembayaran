@@ -109,6 +109,31 @@ const LOCAL_AUTH_DATA_PATH = path.resolve(__dirname, 'sessions');
 const WWEBJS_CACHE_PATH = path.resolve(__dirname, '.wwebjs_cache');
 const processedInboundMessageIds = new Map();
 const pendingCiphertextMessages = new Map();
+const recentSystemOutboundMessages = new Map();
+
+function rememberSystemOutbound(chatId, message) {
+    if (!chatId || !message) return;
+    const key = `${chatId}:${String(message).trim().slice(0, 80)}`;
+    recentSystemOutboundMessages.set(key, Date.now());
+    if (recentSystemOutboundMessages.size > 300) {
+        const cutoff = Date.now() - 60000;
+        for (const [k, ts] of recentSystemOutboundMessages.entries()) {
+            if (ts < cutoff) recentSystemOutboundMessages.delete(k);
+        }
+    }
+}
+
+function wasRecentSystemOutbound(chatId, message) {
+    if (!chatId || !message) return false;
+    const key = `${chatId}:${String(message).trim().slice(0, 80)}`;
+    const ts = recentSystemOutboundMessages.get(key);
+    if (!ts) return false;
+    if (Date.now() - ts > 60000) {
+        recentSystemOutboundMessages.delete(key);
+        return false;
+    }
+    return true;
+}
 
 // Cari executable Chrome/Chromium yang tersedia di sistem
 function findChromiumExecutable() {
@@ -1329,6 +1354,9 @@ async function handleInboundCandidate(sourceEvent, msg) {
 
     // Lewati pesan outbound ke kontak/grup lain (tetapi izinkan jika di chat Diri Sendiri)
     if (context.from_me && !isSelf) {
+        if (!context.is_group && msg?.to && NIGHT_SUPPORT_FORWARD_ENABLED && !wasRecentSystemOutbound(msg.to, msg.body || '')) {
+            notifyHumanReplyToNightSupport(msg).catch(() => {});
+        }
         logGatewayEvent('skipped', {
             ...context,
             reason: 'from_me_outbound',
@@ -1376,6 +1404,29 @@ async function handleInboundCandidate(sourceEvent, msg) {
         });
         console.error(`❌ Error forwarding inbound webhook dari ${sourceEvent}:`, err.message);
     }
+}
+
+async function notifyHumanReplyToNightSupport(msg) {
+    if (!msg?.to || String(msg.to).includes('@g.us') || msg.to === 'status@broadcast') {
+        return;
+    }
+    const targetPhone = normalizeInboundPhone(msg.to);
+    if (!targetPhone) return;
+
+    const headers = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+    };
+    if (NIGHT_SUPPORT_WEBHOOK_SECRET) {
+        headers['X-Webhook-Secret'] = NIGHT_SUPPORT_WEBHOOK_SECRET;
+    }
+
+    await postToNightSupportWebhook({
+        event: 'human_reply',
+        sender_phone: targetPhone,
+        sender_lid: String(msg.to).endsWith('@lid') ? String(msg.to).replace(/@lid$/, '') : null,
+        message_id: getMessageId(msg) || `human-${Date.now()}`,
+    }, headers);
 }
 
 async function maybeForwardNightSupportMessage(msg, sourceEvent = null, baseContext = null) {
@@ -1892,6 +1943,7 @@ app.post('/send', async (req, res) => {
         const { chatId, formattedPhone } = await resolveChatId(phone);
 
         // Kirim pesan
+        rememberSystemOutbound(chatId, message);
         await sendTextMessageSafe(chatId, message, { sendSeen: false });
         
         console.log(`✅ Pesan terkirim ke ${formattedPhone} (${chatId})`);

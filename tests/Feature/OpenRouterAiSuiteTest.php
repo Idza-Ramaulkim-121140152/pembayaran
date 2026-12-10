@@ -370,4 +370,87 @@ class OpenRouterAiSuiteTest extends TestCase
         $this->assertStringContainsString('Pelanggan Berisiko', $message);
         $this->assertStringContainsString('Area LBR mengalami gangguan berulang', $message);
     }
+
+    public function test_ai_cs_standby_24h_replies_during_daytime_and_pauses_on_human_handoff(): void
+    {
+        Http::fake([
+            '*/send' => Http::response(['success' => true], 200),
+        ]);
+
+        SiteSetting::set('wa_ai_cs_mode', 'standby_24h');
+        SiteSetting::set('wa_night_support_enabled', '1');
+        config()->set('services.wa_night_support_webhook.secret', 'secret-test');
+
+        $customer = Customer::create([
+            'name' => 'Sari Siang',
+            'phone' => '081277778888',
+            'is_active' => true,
+            'is_service_isolated' => false,
+        ]);
+
+        // 1. Jam 14:30 WIB -> mode standby_24h tetap membalas
+        $daytime = Carbon::create(2026, 12, 10, 14, 30, 0, 'Asia/Jakarta');
+        $service = app(WhatsAppNightSupportService::class);
+        $replyRes = $service->handleInboundMessage([
+            'sender_phone' => '081277778888',
+            'message' => 'Siang min, wifi lemot nih',
+            'message_id' => 'DAY-1',
+        ], $daytime);
+
+        $this->assertSame('replied', $replyRes['status']);
+        $this->assertSame('standby_24h', $replyRes['mode']);
+        $this->assertTrue($replyRes['send_success']);
+
+        // 2. Admin membalas manual (event human_reply dari WA Gateway)
+        $this->postJson('/api/whatsapp/webhooks/night-support', [
+            'event' => 'human_reply',
+            'sender_phone' => '081277778888',
+            'message_id' => 'HUMAN-1',
+        ], ['X-Webhook-Secret' => 'secret-test'])->assertOk();
+
+        // 3. Pesan lanjutan dari nomor lain/sama langsung dijeda karena human handoff aktif
+        $pausedRes = $service->handleInboundMessage([
+            'sender_phone' => '081277778888',
+            'message' => 'Sudah saya restart min',
+            'message_id' => 'DAY-2',
+        ], $daytime->copy()->addMinutes(5));
+
+        $this->assertSame('ignored_human_handoff', $pausedRes['status']);
+    }
+
+    public function test_admin_can_configure_and_test_ai_cs_via_api(): void
+    {
+        Http::fake([
+            '*/status' => Http::response(['ready' => true], 200),
+            '*/send' => Http::response(['success' => true], 200),
+        ]);
+
+        $admin = User::factory()->create(['role' => 'superadmin']);
+
+        $this->actingAs($admin)
+            ->putJson('/api/whatsapp/ai-cs/config', [
+                'mode' => 'standby_24h',
+                'start_hour' => 21,
+                'end_hour' => 8,
+                'cooldown_minutes' => 15,
+                'human_handoff_minutes' => 45,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.mode', 'standby_24h');
+
+        $this->actingAs($admin)
+            ->getJson('/api/whatsapp/ai-cs/config')
+            ->assertOk()
+            ->assertJsonPath('data.config.mode', 'standby_24h')
+            ->assertJsonPath('data.runtime.active_now', true);
+
+        $this->actingAs($admin)
+            ->postJson('/api/whatsapp/ai-cs/test', [
+                'phone' => '081233334444',
+                'message' => 'Halo min mau tanya paket wifi',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'replied')
+            ->assertJsonPath('data.send_success', true);
+    }
 }

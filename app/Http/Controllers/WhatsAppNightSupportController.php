@@ -27,13 +27,32 @@ class WhatsAppNightSupportController extends Controller
         );
 
         $validated = $request->validate([
+            'event' => 'nullable|string|max:40',
             'sender_phone' => 'nullable|string',
             'sender_lid' => 'nullable|string',
             'sender_name' => 'nullable|string',
-            'message' => 'required|string',
+            'message' => 'nullable|string',
             'message_id' => 'nullable|string',
             'timestamp' => 'nullable',
         ]);
+
+        if (($validated['event'] ?? '') === 'human_reply') {
+            $this->nightSupportService->recordHumanReply(
+                (string) ($validated['sender_phone'] ?? ''),
+                $validated['sender_lid'] ?? null
+            );
+
+            return response()->json([
+                'success' => true,
+                'data' => ['status' => 'human_handoff_recorded'],
+            ]);
+        }
+
+        if (trim((string) ($validated['message'] ?? '')) === '') {
+            return response()->json([
+                'message' => 'Field message wajib diisi.',
+            ], 422);
+        }
 
         $result = $this->nightSupportService->handleInboundMessage($validated);
 
@@ -49,16 +68,91 @@ class WhatsAppNightSupportController extends Controller
      */
     public function status(): JsonResponse
     {
-        $isActive = $this->nightSupportService->isNightShiftActive();
+        $state = $this->nightSupportService->isAiResponderActive();
+        $cfg = $this->nightSupportService->getConfig();
 
         return response()->json([
             'success' => true,
-            'is_night_shift_active' => $isActive,
+            'is_night_shift_active' => $state['active'],
+            'mode' => $cfg['mode'],
+            'reason' => $state['reason'],
             'current_time_wib' => now('Asia/Jakarta')->format('Y-m-d H:i:s'),
             'operating_hours' => [
-                'human_cs' => '08:00 - 21:00 WIB',
-                'ai_night_support' => '21:00 - 08:00 WIB',
+                'human_cs' => sprintf('%02d:00 - %02d:00 WIB', $cfg['end_hour'], $cfg['start_hour']),
+                'ai_night_support' => sprintf('%02d:00 - %02d:00 WIB', $cfg['start_hour'], $cfg['end_hour']),
             ],
+        ]);
+    }
+
+    public function adminConfig(): JsonResponse
+    {
+        $cfg = $this->nightSupportService->getConfig();
+        $state = $this->nightSupportService->isAiResponderActive();
+        $webhookSecretConfigured = trim((string) config('services.wa_night_support_webhook.secret', '')) !== '';
+        $openRouterConfigured = app(\App\Services\OpenRouterService::class)->isConfigured();
+
+        $waConnected = false;
+        try {
+            $res = app(\App\Services\WhatsAppGatewayService::class)->get('/status', [], 4);
+            if ($res->successful()) {
+                $json = $res->json();
+                $waConnected = (bool) ($json['ready'] ?? $json['connected'] ?? false);
+            }
+        } catch (\Throwable) {
+        }
+
+        return response()->json([
+            'data' => [
+                'config' => $cfg,
+                'runtime' => [
+                    'active_now' => $state['active'],
+                    'reason' => $state['reason'],
+                    'current_time_wib' => now('Asia/Jakarta')->format('Y-m-d H:i:s'),
+                    'webhook_secret_configured' => $webhookSecretConfigured,
+                    'openrouter_configured' => $openRouterConfigured,
+                    'wa_gateway_connected' => $waConnected,
+                ],
+                'recent_logs' => $this->nightSupportService->getRecentLogs(12),
+            ],
+        ]);
+    }
+
+    public function updateAdminConfig(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'mode' => 'required|string|in:night_only,standby_24h,off',
+            'start_hour' => 'required|integer|min:0|max:23',
+            'end_hour' => 'required|integer|min:0|max:23',
+            'cooldown_minutes' => 'required|integer|min:1|max:180',
+            'human_handoff_minutes' => 'required|integer|min:5|max:720',
+        ]);
+
+        $updated = $this->nightSupportService->updateConfig($validated);
+
+        return response()->json([
+            'message' => 'Pengaturan AI CS Cadangan & Mode Jaga Malam berhasil disimpan.',
+            'data' => $updated,
+        ]);
+    }
+
+    public function testSend(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'phone' => 'required|string|max:32',
+            'message' => 'required|string|max:1000',
+        ]);
+
+        $result = $this->nightSupportService->handleInboundMessage([
+            'sender_phone' => $validated['phone'],
+            'message' => $validated['message'],
+            'message_id' => 'ADMIN-TEST-' . time(),
+        ], null, true);
+
+        return response()->json([
+            'message' => ($result['send_success'] ?? false)
+                ? 'Uji coba balasan AI berhasil dikirim ke WhatsApp.'
+                : 'Balasan AI berhasil disusun, namun pengiriman WA gateway gagal (cek koneksi WA Gateway).',
+            'data' => $result,
         ]);
     }
 }

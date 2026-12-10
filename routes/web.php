@@ -640,6 +640,8 @@ Route::middleware(['auth', 'track.user.activity'])->group(function () {
         Route::post('/api/billing/payments/upload-and-analyze', [BillingAutomationController::class, 'uploadAndAnalyze'])->name('api.billing.payments.upload-and-analyze');
         Route::post('/api/billing/payments/match', [BillingAutomationController::class, 'runMatch'])->name('api.billing.payments.match');
         Route::put('/api/billing/payment-verification/config', [BillingAutomationController::class, 'updatePaymentVerificationConfig'])->name('api.billing.payment-verification.config.update');
+        Route::put('/api/whatsapp/ai-cs/config', [\App\Http\Controllers\WhatsAppNightSupportController::class, 'updateAdminConfig'])->name('api.whatsapp.ai-cs.config.update');
+        Route::post('/api/whatsapp/ai-cs/test', [\App\Http\Controllers\WhatsAppNightSupportController::class, 'testSend'])->name('api.whatsapp.ai-cs.test');
         Route::post('/api/billing/payments/{capture}/reanalyze', [BillingAutomationController::class, 'reanalyzeCapture'])->whereNumber('capture')->name('api.billing.payments.reanalyze');
         Route::post('/api/billing/payments/{capture}/exclude-sender', [BillingAutomationController::class, 'excludeCaptureSender'])->whereNumber('capture')->name('api.billing.payments.exclude-sender');
     });
@@ -647,6 +649,7 @@ Route::middleware(['auth', 'track.user.activity'])->group(function () {
     Route::middleware('permission:billing.payment_capture.review')->group(function () {
         Route::get('/api/billing/payment-verification/config', [BillingAutomationController::class, 'paymentVerificationConfig'])->name('api.billing.payment-verification.config');
         Route::get('/api/billing/payment-verification/ai-usage', [BillingAutomationController::class, 'aiUsageStats'])->name('api.billing.payment-verification.ai-usage');
+        Route::get('/api/whatsapp/ai-cs/config', [\App\Http\Controllers\WhatsAppNightSupportController::class, 'adminConfig'])->name('api.whatsapp.ai-cs.config');
         Route::get('/api/billing/payments/unmatched', [BillingAutomationController::class, 'unmatched'])->name('api.billing.payments.unmatched');
         Route::match(['get', 'post'], '/api/billing/payments/captures', [BillingAutomationController::class, 'captures'])->name('api.billing.payments.captures');
         Route::get('/api/billing/payment-verification/auto-confirmations', [BillingAutomationController::class, 'autoConfirmations'])->name('api.billing.payment-verification.auto-confirmations');

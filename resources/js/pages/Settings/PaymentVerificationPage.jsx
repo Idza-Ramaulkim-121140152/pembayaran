@@ -149,6 +149,12 @@ export default function PaymentVerificationPage() {
     const [showGeminiKey, setShowGeminiKey] = useState(false);
     const [showOpenAiKey, setShowOpenAiKey] = useState(false);
     const [aiUsage, setAiUsage] = useState(null);
+    const [aiCsData, setAiCsData] = useState(null);
+    const [savingAiCs, setSavingAiCs] = useState(false);
+    const [testWaPhone, setTestWaPhone] = useState('');
+    const [testWaMessage, setTestWaMessage] = useState('Malam min, WiFi saya mati dan lampu LOS kedip merah');
+    const [testingAiCs, setTestingAiCs] = useState(false);
+    const [testAiCsResult, setTestAiCsResult] = useState(null);
 
     // Modals
     const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
@@ -274,7 +280,7 @@ export default function PaymentVerificationPage() {
                 statusParam = 'all';
             }
 
-            const [configResponse, capturesResponse, aiUsageResponse] = await Promise.all([
+            const [configResponse, capturesResponse, aiUsageResponse, aiCsResponse] = await Promise.all([
                 paymentVerificationService.getConfig(),
                 paymentVerificationService.getCaptures({
                     status: statusParam,
@@ -289,10 +295,16 @@ export default function PaymentVerificationPage() {
                 fetch('/api/billing/payment-verification/ai-usage?days=7', { headers: { Accept: 'application/json' } })
                     .then((r) => (r.ok ? r.json() : null))
                     .catch(() => null),
+                fetch('/api/whatsapp/ai-cs/config', { headers: { Accept: 'application/json' } })
+                    .then((r) => (r.ok ? r.json() : null))
+                    .catch(() => null),
             ]);
 
             if (aiUsageResponse?.data) {
                 setAiUsage(aiUsageResponse.data);
+            }
+            if (aiCsResponse?.data) {
+                setAiCsData(aiCsResponse.data);
             }
 
             const nextConfig = configResponse.data?.data || null;
@@ -2098,6 +2110,233 @@ export default function PaymentVerificationPage() {
                                                     <strong>{item.feature}</strong>: {item.calls}x ({Number(item.total_tokens || 0).toLocaleString('id-ID')} tok)
                                                 </span>
                                             ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {aiCsData && (
+                                <div className="sm:col-span-2 rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div>
+                                            <div className="text-xs font-bold text-emerald-900">
+                                                AI CS Cadangan &amp; Mode Jaga Malam (WhatsApp)
+                                            </div>
+                                            <div className="text-[11px] text-emerald-800">
+                                                Membalas otomatis chat pelanggan di WhatsApp berbasis data isolir, tagihan, gangguan area &amp; paket.
+                                            </div>
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+                                            <span className={`px-2 py-0.5 rounded-full ${aiCsData.runtime?.wa_gateway_connected ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'}`}>
+                                                {aiCsData.runtime?.wa_gateway_connected ? 'WA Gateway Terhubung' : 'WA Gateway Offline'}
+                                            </span>
+                                            <span className={`px-2 py-0.5 rounded-full ${aiCsData.runtime?.active_now ? 'bg-blue-100 text-blue-800' : 'bg-gray-200 text-gray-700'}`}>
+                                                {aiCsData.runtime?.active_now ? 'Aktif Membalas Sekarang' : 'Standby (Di Luar Jam Aktif)'}
+                                            </span>
+                                        </div>
+                                    </div>
+
+                                    {!aiCsData.runtime?.webhook_secret_configured && (
+                                        <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-800">
+                                            Perhatian: <code>WA_PAYMENT_WEBHOOK_SECRET</code> / <code>WA_NIGHT_SUPPORT_WEBHOOK_SECRET</code> belum diisi di <code>.env</code>. Isi agar webhook WA Gateway dapat meneruskan pesan masuk ke AI.
+                                        </div>
+                                    )}
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                                        <div>
+                                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Mode Operasi AI CS</label>
+                                            <select
+                                                value={aiCsData.config?.mode || 'night_only'}
+                                                onChange={(e) => setAiCsData((prev) => ({
+                                                    ...prev,
+                                                    config: { ...prev.config, mode: e.target.value },
+                                                }))}
+                                                className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-2 text-xs"
+                                            >
+                                                <option value="standby_24h">CS Cadangan 24 Jam (Jeda otomatis jika admin balas)</option>
+                                                <option value="night_only">Mode Jaga Malam (Hanya di luar jam kerja)</option>
+                                                <option value="off">Nonaktif</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Jam Malam (Mulai - Selesai WIB)</label>
+                                            <div className="flex items-center gap-1.5">
+                                                <input
+                                                    type="number"
+                                                    min="0"
+                                                    max="23"
+                                                    value={aiCsData.config?.start_hour ?? 21}
+                                                    onChange={(e) => setAiCsData((prev) => ({
+                                                        ...prev,
+                                                        config: { ...prev.config, start_hour: Number(e.target.value) },
+                                                    }))}
+                                                    className="w-full rounded-lg border border-gray-300 bg-white px-2 py-2 text-xs"
+                                                />
+                                                <span className="text-gray-500">s/d</span>
+                                                <input
+                                                    type="number"
+                                                    min="0"
+                                                    max="23"
+                                                    value={aiCsData.config?.end_hour ?? 8}
+                                                    onChange={(e) => setAiCsData((prev) => ({
+                                                        ...prev,
+                                                        config: { ...prev.config, end_hour: Number(e.target.value) },
+                                                    }))}
+                                                    className="w-full rounded-lg border border-gray-300 bg-white px-2 py-2 text-xs"
+                                                />
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <label className="block text-[11px] font-semibold text-gray-700 mb-1">Cooldown / Jeda Admin (Menit)</label>
+                                            <div className="flex items-center gap-1.5">
+                                                <input
+                                                    type="number"
+                                                    min="1"
+                                                    max="180"
+                                                    title="Cooldown anti-spam per nomor"
+                                                    value={aiCsData.config?.cooldown_minutes ?? 30}
+                                                    onChange={(e) => setAiCsData((prev) => ({
+                                                        ...prev,
+                                                        config: { ...prev.config, cooldown_minutes: Number(e.target.value) },
+                                                    }))}
+                                                    className="w-full rounded-lg border border-gray-300 bg-white px-2 py-2 text-xs"
+                                                />
+                                                <input
+                                                    type="number"
+                                                    min="5"
+                                                    max="720"
+                                                    title="Jeda otomatis setelah admin membalas manual"
+                                                    value={aiCsData.config?.human_handoff_minutes ?? 60}
+                                                    onChange={(e) => setAiCsData((prev) => ({
+                                                        ...prev,
+                                                        config: { ...prev.config, human_handoff_minutes: Number(e.target.value) },
+                                                    }))}
+                                                    className="w-full rounded-lg border border-gray-300 bg-white px-2 py-2 text-xs"
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="flex justify-end">
+                                        <button
+                                            type="button"
+                                            disabled={savingAiCs}
+                                            onClick={async () => {
+                                                setSavingAiCs(true);
+                                                setError('');
+                                                setMessage('');
+                                                try {
+                                                    const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+                                                    const res = await fetch('/api/whatsapp/ai-cs/config', {
+                                                        method: 'PUT',
+                                                        headers: {
+                                                            'Content-Type': 'application/json',
+                                                            Accept: 'application/json',
+                                                            'X-CSRF-TOKEN': csrf,
+                                                        },
+                                                        body: JSON.stringify(aiCsData.config),
+                                                    });
+                                                    const json = await res.json();
+                                                    if (!res.ok) throw new Error(json.message || 'Gagal menyimpan pengaturan AI CS.');
+                                                    setMessage(json.message || 'Pengaturan AI CS berhasil disimpan.');
+                                                    loadData();
+                                                } catch (err) {
+                                                    setError(err.message || 'Gagal menyimpan pengaturan AI CS.');
+                                                } finally {
+                                                    setSavingAiCs(false);
+                                                }
+                                            }}
+                                            className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                                        >
+                                            {savingAiCs ? 'Menyimpan...' : 'Simpan Mode AI CS'}
+                                        </button>
+                                    </div>
+
+                                    <div className="border-t border-emerald-200 pt-3 space-y-2">
+                                        <div className="text-[11px] font-bold text-emerald-900">Uji Kirim Balasan AI ke WhatsApp Sekarang</div>
+                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                            <input
+                                                type="text"
+                                                value={testWaPhone}
+                                                onChange={(e) => setTestWaPhone(e.target.value)}
+                                                placeholder="No WA tujuan (mis. 08123456789)"
+                                                className="rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs"
+                                            />
+                                            <input
+                                                type="text"
+                                                value={testWaMessage}
+                                                onChange={(e) => setTestWaMessage(e.target.value)}
+                                                placeholder="Contoh pesan pelanggan..."
+                                                className="sm:col-span-2 rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs"
+                                            />
+                                        </div>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="text-[10px] text-gray-600">
+                                                Menguji OpenRouter + konteks DB + kirim nyata via WA Gateway.
+                                            </span>
+                                            <button
+                                                type="button"
+                                                disabled={testingAiCs || !testWaPhone.trim() || !testWaMessage.trim()}
+                                                onClick={async () => {
+                                                    setTestingAiCs(true);
+                                                    setTestAiCsResult(null);
+                                                    try {
+                                                        const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+                                                        const res = await fetch('/api/whatsapp/ai-cs/test', {
+                                                            method: 'POST',
+                                                            headers: {
+                                                                'Content-Type': 'application/json',
+                                                                Accept: 'application/json',
+                                                                'X-CSRF-TOKEN': csrf,
+                                                            },
+                                                            body: JSON.stringify({
+                                                                phone: testWaPhone.trim(),
+                                                                message: testWaMessage.trim(),
+                                                            }),
+                                                        });
+                                                        const json = await res.json();
+                                                        setTestAiCsResult({ ok: res.ok, message: json.message, data: json.data });
+                                                        loadData();
+                                                    } catch (err) {
+                                                        setTestAiCsResult({ ok: false, message: err.message || 'Gagal menguji AI CS.' });
+                                                    } finally {
+                                                        setTestingAiCs(false);
+                                                    }
+                                                }}
+                                                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50"
+                                            >
+                                                {testingAiCs ? 'Mengirim...' : 'Uji & Kirim WA'}
+                                            </button>
+                                        </div>
+
+                                        {testAiCsResult && (
+                                            <div className={`rounded-lg p-2.5 text-[11px] border ${testAiCsResult.data?.send_success ? 'bg-white border-emerald-300 text-emerald-900' : 'bg-amber-50 border-amber-300 text-amber-900'}`}>
+                                                <div className="font-semibold mb-1">{testAiCsResult.message}</div>
+                                                {testAiCsResult.data?.reply_text && (
+                                                    <div className="whitespace-pre-wrap text-gray-700 bg-gray-50 p-2 rounded border border-gray-200">
+                                                        {testAiCsResult.data.reply_text}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {Array.isArray(aiCsData.recent_logs) && aiCsData.recent_logs.length > 0 && (
+                                        <div className="border-t border-emerald-200 pt-2.5 space-y-1.5">
+                                            <div className="text-[11px] font-bold text-emerald-900">Riwayat Balasan AI CS Terakhir</div>
+                                            <div className="max-h-36 overflow-y-auto space-y-1">
+                                                {aiCsData.recent_logs.slice(0, 6).map((log) => (
+                                                    <div key={log.id} className="flex items-start justify-between gap-2 bg-white rounded-lg px-2.5 py-1.5 border border-emerald-100 text-[10px]">
+                                                        <div className="min-w-0">
+                                                            <span className="font-semibold text-gray-800">{log.phone}</span>
+                                                            <span className="text-gray-500 ml-1.5 truncate block">{log.message_preview}</span>
+                                                        </div>
+                                                        <span className={`shrink-0 px-1.5 py-0.5 rounded font-semibold ${log.status === 'sent' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
+                                                            {log.status}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
                                         </div>
                                     )}
                                 </div>
