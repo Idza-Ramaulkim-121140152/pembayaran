@@ -874,6 +874,15 @@ class PaymentMatchingService
 
             // Sync with financial ledger / mutations as Admin Finance (hanya jika belum dilunasi sebelumnya, Konfirmasi via Foto WA)
             if (!$wasAlreadyPaid) {
+                if ($invoice->isInstallationInvoice() && Schema::hasTable('financial_transactions')) {
+                    \App\Models\FinancialTransaction::query()
+                        ->where('source', 'installation_income')
+                        ->where('reference_type', Customer::class)
+                        ->where('reference_id', $invoice->customer_id)
+                        ->where('status', \App\Models\FinancialTransaction::STATUS_PENDING_REVIEW)
+                        ->delete();
+                }
+
                 $effectiveActor = $financeUserId ?: $actorId;
                 $this->ledgerService->syncInvoicePayment(
                     $invoice->fresh(), 
@@ -992,7 +1001,7 @@ class PaymentMatchingService
                 $prevDueDate = $rollbackData['previous_due_date'] ?? null;
                 if ($prevDueDate) {
                     $customer->due_date = $prevDueDate;
-                } elseif ($customer->due_date) {
+                } elseif ($customer->due_date && (!$invoice || !$invoice->isInstallationInvoice())) {
                     $customer->due_date = Carbon::parse($customer->due_date)->subDays(30)->toDateString();
                 }
 

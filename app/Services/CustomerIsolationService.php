@@ -214,9 +214,12 @@ class CustomerIsolationService
         }
 
         $isCurrentlyIsolated = $this->isCustomerIsolated($customer, $secret);
+        $isInstallationInvoice = $invoice?->isInstallationInvoice() ?? false;
 
-        // Hitung tanggal jatuh tempo baru
-        $customer->due_date = $this->computeConfirmedDueDate($customer, $isCurrentlyIsolated, $confirmedAt);
+        // Hitung tanggal jatuh tempo baru (pembayaran biaya pemasangan inv_inst_* tidak menambah masa aktif bulanan)
+        if (!$isInstallationInvoice) {
+            $customer->due_date = $this->computeConfirmedDueDate($customer, $isCurrentlyIsolated, $confirmedAt);
+        }
 
         $targetProfile = $this->resolveTargetProfile($customer, $availableProfiles);
         // Proteksi mutlak: targetProfile tidak boleh 'isolir'

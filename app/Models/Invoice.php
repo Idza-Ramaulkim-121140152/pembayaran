@@ -77,6 +77,11 @@ class Invoice extends Model
 
         $this->attributes['bukti_pembayaran'] = $normalized;
     }
+    public function isInstallationInvoice(): bool
+    {
+        return str_starts_with(strtolower(trim((string) $this->invoice_link)), 'inv_inst_');
+    }
+
     public function customer()
     {
         return $this->belongsTo(\App\Models\Customer::class)->withTrashed();
