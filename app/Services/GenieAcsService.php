@@ -324,7 +324,7 @@ class GenieAcsService
             $resolvedHosts = $this->resolveAllConnectedHosts($d);
             $activeHostsCount = count(array_filter($resolvedHosts, fn ($h) => !empty($h['is_active'])));
             $reportedClients = $this->integerParameter($d, 'VirtualParameters.activedevices')
-                ?? $this->integerParameter($d, 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.TotalAssociations')
+                ?? $this->sumTr098TotalAssociations($d)
                 ?? 0;
             $wifiClients = !empty($resolvedHosts) ? $activeHostsCount : $reportedClients;
 
@@ -743,6 +743,7 @@ class GenieAcsService
                         'device_id' => $deviceId,
                         'summary' => $summary,
                         'telemetry' => $telemetry,
+                        'last_inform_at' => $summary['last_inform_at'] ?? null,
                         'ssid' => $this->parameterValue($device, 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID') ?: ($summary['ssid'] ?? null),
                         'wifi_password' => $this->resolveWifiPassword($device),
                         'active_clients_count' => $activeClientsCount,
@@ -1946,10 +1947,35 @@ class GenieAcsService
         return null;
     }
 
+    private function sumTr098TotalAssociations(array $device): ?int
+    {
+        $sum = 0;
+        $found = false;
+        foreach (data_get($device, 'InternetGatewayDevice.LANDevice', []) as $lan) {
+            if (!is_array($lan)) {
+                continue;
+            }
+            foreach (($lan['WLANConfiguration'] ?? []) as $wlan) {
+                if (!is_array($wlan)) {
+                    continue;
+                }
+                $val = $this->integerParameter($wlan, 'TotalAssociations');
+                if ($val !== null) {
+                    $sum += max(0, $val);
+                    $found = true;
+                }
+            }
+        }
+
+        return $found ? $sum : null;
+    }
+
     public function resolveAllConnectedHosts(array $device): array
     {
         $hostsByMac = [];
         $activeAssocMacs = [];
+        $hasAssocTable = false;
+        $totalAssociations = $this->sumTr098TotalAssociations($device);
 
         // 1. Collect WLAN Associated Devices (Active WiFi clients)
         $lanDevices = data_get($device, 'InternetGatewayDevice.LANDevice', []);
@@ -1958,6 +1984,9 @@ class GenieAcsService
                 if (!is_array($lan)) continue;
                 foreach (($lan['WLANConfiguration'] ?? []) as $wlan) {
                     if (!is_array($wlan)) continue;
+                    if (array_key_exists('AssociatedDevice', $wlan) && is_array($wlan['AssociatedDevice'])) {
+                        $hasAssocTable = true;
+                    }
                     foreach (($wlan['AssociatedDevice'] ?? []) as $ak => $av) {
                         if (!is_array($av) || str_starts_with((string)$ak, '_')) continue;
                         $mac = $this->nodeValue($av['AssociatedDeviceMACAddress'] ?? null)
@@ -1979,6 +2008,8 @@ class GenieAcsService
                 }
             }
         }
+
+        $wifiAssocAuthoritative = !empty($activeAssocMacs) || $totalAssociations === 0 || $hasAssocTable;
 
         // 2. Collect TR-098 LANDevice.Hosts.Host
         if (is_array($lanDevices)) {
@@ -2004,7 +2035,16 @@ class GenieAcsService
                             $type = 'WiFi (Aktif)';
                         }
 
-                        $isActive = isset($activeAssocMacs[$cleanMac]) || $active === '1' || $active === 'true' || $active === true || $active === 1;
+                        if ($type === 'LAN Kabel') {
+                            $isActive = $active === '1' || $active === 'true' || $active === true || $active === 1;
+                        } elseif ($wifiAssocAuthoritative) {
+                            $isActive = isset($activeAssocMacs[$cleanMac]);
+                            if (!$isActive) {
+                                $type = 'Riwayat DHCP';
+                            }
+                        } else {
+                            $isActive = $active === '1' || $active === 'true' || $active === true || $active === 1;
+                        }
 
                         if (isset($hostsByMac[$cleanMac])) {
                             if ($name && trim((string)$name) !== '') {
@@ -2041,12 +2081,16 @@ class GenieAcsService
                     $hostsByMac[$cleanMac]['ip_address'] = $vh['ip_address'];
                 }
             } else {
+                $vpType = $vh['type'] ?? 'WiFi';
+                $vpIsLan = str_contains(strtolower((string) $vpType), 'lan') || str_contains(strtolower((string) $vpType), 'ethernet');
+                $vpActive = $vpIsLan || !$wifiAssocAuthoritative || isset($activeAssocMacs[$cleanMac]);
+
                 $hostsByMac[$cleanMac] = [
                     'name' => $vh['name'] ?? 'Perangkat Terhubung',
                     'ip_address' => $vh['ip_address'] ?? null,
                     'mac_address' => $cleanMac,
-                    'type' => $vh['type'] ?? 'WiFi',
-                    'is_active' => true,
+                    'type' => $vpActive ? $vpType : 'Riwayat DHCP',
+                    'is_active' => $vpActive,
                 ];
             }
         }

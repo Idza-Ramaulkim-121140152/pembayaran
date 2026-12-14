@@ -530,4 +530,28 @@ class GenieAcsServiceTest extends TestCase
         $this->expectException(\App\Exceptions\GenieAcsException::class);
         app(GenieAcsService::class)->updateDeviceWifi('device-1', ['password' => 'PassBaru123']);
     }
+
+    public function test_it_ignores_stale_dhcp_active_hosts_when_wlan_associations_are_zero(): void
+    {
+        $device = $this->tr098Device('client-vsol');
+        $device['InternetGatewayDevice']['LANDevice']['1']['WLANConfiguration']['1']['TotalAssociations'] = ['_value' => 0];
+        $device['InternetGatewayDevice']['LANDevice']['1']['WLANConfiguration']['1']['AssociatedDevice'] = [];
+        $device['InternetGatewayDevice']['LANDevice']['1']['Hosts'] = [
+            'Host' => [
+                '1' => [
+                    'HostName' => ['_value' => 'Galaxy-A22-5G'],
+                    'IPAddress' => ['_value' => '192.168.1.25'],
+                    'MACAddress' => ['_value' => '66:D3:40:48:F6:0D'],
+                    'InterfaceType' => ['_value' => '802.11'],
+                    'Active' => ['_value' => true],
+                ],
+            ],
+        ];
+
+        $hosts = app(GenieAcsService::class)->resolveAllConnectedHosts($device);
+        $activeCount = count(array_filter($hosts, fn ($h) => !empty($h['is_active'])));
+
+        $this->assertSame(0, $activeCount);
+        $this->assertSame('Riwayat DHCP', $hosts[0]['type']);
+    }
 }

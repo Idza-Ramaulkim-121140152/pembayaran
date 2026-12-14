@@ -1555,10 +1555,20 @@ export default function MonitoringGenieAcsPage() {
 
                                 {/* Connected Devices List */}
                                 <div>
-                                    <h4 className="text-xs font-bold text-gray-900 mb-2 flex items-center gap-1.5">
-                                        <Laptop size={14} className="text-emerald-600" />
-                                        Daftar Perangkat (HP / Laptop / TV) di Router ({liveActiveCount} Aktif / {liveTotalHosts} Terdaftar):
-                                    </h4>
+                                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                        <h4 className="text-xs font-bold text-gray-900 flex items-center gap-1.5">
+                                            <Laptop size={14} className="text-emerald-600" />
+                                            Daftar Perangkat (HP / Laptop / TV) di Router ({liveActiveCount} Aktif / {liveTotalHosts} Terdaftar):
+                                        </h4>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleOpenDetailModal(detailModalDevice)}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-[11px] font-semibold transition"
+                                        >
+                                            <RefreshCw size={11} />
+                                            Tarik Ulang Data
+                                        </button>
+                                    </div>
 
                                     {deviceDetailData?.lan_hosts && deviceDetailData.lan_hosts.length > 0 ? (
                                         <div className="max-h-72 overflow-y-auto rounded-2xl border border-gray-200 bg-white divide-y divide-gray-100 shadow-xs">
