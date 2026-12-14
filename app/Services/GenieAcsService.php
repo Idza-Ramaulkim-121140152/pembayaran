@@ -321,9 +321,12 @@ class GenieAcsService
             // Extract SSID & Connected WiFi Clients comprehensively
             $ssid1 = $this->resolveWifiSsid($d) ?: '';
 
-            $wifiClients = $this->integerParameter($d, 'VirtualParameters.activedevices')
+            $resolvedHosts = $this->resolveAllConnectedHosts($d);
+            $activeHostsCount = count(array_filter($resolvedHosts, fn ($h) => !empty($h['is_active'])));
+            $reportedClients = $this->integerParameter($d, 'VirtualParameters.activedevices')
                 ?? $this->integerParameter($d, 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.TotalAssociations')
                 ?? 0;
+            $wifiClients = !empty($resolvedHosts) ? $activeHostsCount : $reportedClients;
 
             // Optical Power (dBm)
             $rxPowerRaw = $this->parameterValue($d, 'VirtualParameters.RXPower');
@@ -731,13 +734,19 @@ class GenieAcsService
                         }
                     }
 
+                    $lanHosts = $this->resolveAllConnectedHosts($device);
+                    $activeClientsCount = !empty($lanHosts)
+                        ? count(array_filter($lanHosts, fn ($h) => !empty($h['is_active'])))
+                        : ($summary['wifi_clients_count'] ?? 0);
+
                     return [
                         'device_id' => $deviceId,
                         'summary' => $summary,
                         'telemetry' => $telemetry,
                         'ssid' => $this->parameterValue($device, 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.SSID') ?: ($summary['ssid'] ?? null),
                         'wifi_password' => $this->resolveWifiPassword($device),
-                        'lan_hosts' => $this->resolveAllConnectedHosts($device),
+                        'active_clients_count' => $activeClientsCount,
+                        'lan_hosts' => $lanHosts,
                         'customer' => $customer,
                         'raw_writable_wifi_targets' => $this->activeWifiTargets($device),
                     ];

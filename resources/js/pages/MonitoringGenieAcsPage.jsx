@@ -1442,30 +1442,52 @@ export default function MonitoringGenieAcsPage() {
                                 <p className="text-xs text-gray-500">Memuat telemetri router...</p>
                             </div>
                         ) : (
+                            (() => {
+                                const liveHosts = deviceDetailData?.lan_hosts;
+                                const liveActiveCount = Array.isArray(liveHosts)
+                                    ? liveHosts.filter((h) => h.is_active).length
+                                    : (deviceDetailData?.active_clients_count ?? detailModalDevice.wifi_clients_count ?? 0);
+                                const liveTotalHosts = Array.isArray(liveHosts) ? liveHosts.length : 0;
+                                const maxDev = detailModalDevice.max_devices;
+                                let liveCapStatus = detailModalDevice.capacity_status;
+                                let liveCapLabel = detailModalDevice.capacity_label;
+                                if (maxDev && maxDev > 0) {
+                                    if (liveActiveCount <= maxDev) {
+                                        liveCapStatus = 'safe';
+                                        liveCapLabel = `Aman (${liveActiveCount}/${maxDev})`;
+                                    } else if (liveActiveCount === maxDev + 1) {
+                                        liveCapStatus = 'warning';
+                                        liveCapLabel = `Siaga +1 (${liveActiveCount}/${maxDev})`;
+                                    } else {
+                                        liveCapStatus = 'critical';
+                                        liveCapLabel = `Kritis +${liveActiveCount - maxDev} (${liveActiveCount}/${maxDev})`;
+                                    }
+                                }
+                                return (
                             <>
                                 {/* Status Kapasitas Banner */}
-                                {detailModalDevice.max_devices && (
+                                {maxDev && (
                                     <div
                                         className={`p-3 rounded-2xl border text-xs flex items-center justify-between ${
-                                            detailModalDevice.capacity_status === 'safe'
+                                            liveCapStatus === 'safe'
                                                 ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                                                : detailModalDevice.capacity_status === 'warning'
+                                                : liveCapStatus === 'warning'
                                                 ? 'bg-amber-50 border-amber-300 text-amber-900'
                                                 : 'bg-rose-50 border-rose-300 text-rose-900'
                                         }`}
                                     >
                                         <div className="flex items-center gap-2">
-                                            {detailModalDevice.capacity_status === 'safe' ? (
+                                            {liveCapStatus === 'safe' ? (
                                                 <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
                                             ) : (
-                                                <AlertTriangle size={18} className={detailModalDevice.capacity_status === 'warning' ? 'text-amber-600 shrink-0' : 'text-rose-600 shrink-0'} />
+                                                <AlertTriangle size={18} className={liveCapStatus === 'warning' ? 'text-amber-600 shrink-0' : 'text-rose-600 shrink-0'} />
                                             )}
                                             <div>
                                                 <p className="font-bold">
-                                                    Status Kapasitas: {detailModalDevice.capacity_label}
+                                                    Status Kapasitas: {liveCapLabel}
                                                 </p>
                                                 <p className="text-[11px] opacity-80">
-                                                    Paket: {detailModalDevice.customer?.package_name || '-'} (Batas Maksimal: {detailModalDevice.max_devices} Perangkat)
+                                                    Paket: {detailModalDevice.customer?.package_name || '-'} (Batas Maksimal: {maxDev} Perangkat)
                                                 </p>
                                             </div>
                                         </div>
@@ -1488,7 +1510,7 @@ export default function MonitoringGenieAcsPage() {
                                     </div>
                                     <div className="p-2.5 rounded-xl bg-gray-50 border border-gray-200">
                                         <p className="text-[11px] text-gray-500 font-medium">Klien Terhubung</p>
-                                        <p className="font-bold text-blue-700 mt-0.5">{detailModalDevice.wifi_clients_count} Perangkat</p>
+                                        <p className="font-bold text-blue-700 mt-0.5">{liveActiveCount} Perangkat</p>
                                     </div>
                                 </div>
 
@@ -1526,7 +1548,7 @@ export default function MonitoringGenieAcsPage() {
                                     <div className="text-right">
                                         <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-2.5 py-1">
                                             <Users size={12} />
-                                            {detailModalDevice.wifi_clients_count} Klien Aktif Terhubung
+                                            {liveActiveCount} Klien Aktif Terhubung
                                         </span>
                                     </div>
                                 </div>
@@ -1535,7 +1557,7 @@ export default function MonitoringGenieAcsPage() {
                                 <div>
                                     <h4 className="text-xs font-bold text-gray-900 mb-2 flex items-center gap-1.5">
                                         <Laptop size={14} className="text-emerald-600" />
-                                        Daftar Perangkat (HP / Laptop / TV) yang Terkoneksi ke Router ({deviceDetailData?.lan_hosts?.length || 0}):
+                                        Daftar Perangkat (HP / Laptop / TV) di Router ({liveActiveCount} Aktif / {liveTotalHosts} Terdaftar):
                                     </h4>
 
                                     {deviceDetailData?.lan_hosts && deviceDetailData.lan_hosts.length > 0 ? (
@@ -1578,12 +1600,14 @@ export default function MonitoringGenieAcsPage() {
                                             <Smartphone size={24} className="mx-auto mb-2 text-gray-300" />
                                             <p className="font-semibold text-gray-600">Tidak ada rincian klien spesifik yang dilaporkan router.</p>
                                             <p className="text-[11px] text-gray-400 mt-0.5">
-                                                Total {detailModalDevice.wifi_clients_count} klien dilaporkan aktif melalui parameter TR-069 router.
+                                                Total {liveActiveCount} klien dilaporkan aktif melalui parameter TR-069 router.
                                             </p>
                                         </div>
                                     )}
                                 </div>
                             </>
+                                );
+                            })()
                         )}
 
                         <div className="flex justify-end pt-2">
