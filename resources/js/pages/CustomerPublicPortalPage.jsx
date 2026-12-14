@@ -41,9 +41,16 @@ export default function CustomerPublicPortalPage() {
     const [error, setError] = useState('');
     const [portalData, setPortalData] = useState(null);
 
-    // WiFi Password visibility
+    // WiFi Password visibility & self-service update
     const [showPassword, setShowPassword] = useState(false);
     const [copiedPassword, setCopiedPassword] = useState(false);
+    const [showWifiEditForm, setShowWifiEditForm] = useState(false);
+    const [editSsid, setEditSsid] = useState('');
+    const [editPassword, setEditPassword] = useState('');
+    const [showEditPassword, setShowEditPassword] = useState(false);
+    const [updatingWifi, setUpdatingWifi] = useState(false);
+    const [wifiUpdateSuccess, setWifiUpdateSuccess] = useState('');
+    const [wifiUpdateError, setWifiUpdateError] = useState('');
 
     // Complaint / Aduan Gangguan state
     const [showComplaintForm, setShowComplaintForm] = useState(false);
@@ -61,6 +68,7 @@ export default function CustomerPublicPortalPage() {
             setError('');
             const res = await axios.get(`/api/public/portal/${token}`);
             setPortalData(res.data);
+            setEditSsid((prev) => prev || res.data?.wifi?.ssid || '');
         } catch (err) {
             setError(err.response?.data?.message || 'Gagal memuat portal pelanggan. Pastikan link yang Anda buka benar.');
         } finally {
@@ -113,6 +121,40 @@ export default function CustomerPublicPortalPage() {
             setComplaintError(err.response?.data?.message || 'Gagal mengirim laporan aduan.');
         } finally {
             setSubmittingComplaint(false);
+        }
+    };
+
+    const handleUpdateWifi = async (e) => {
+        e.preventDefault();
+        setWifiUpdateError('');
+        setWifiUpdateSuccess('');
+
+        const trimmedSsid = editSsid.trim();
+        const trimmedPassword = editPassword.trim();
+
+        if (!trimmedSsid && !trimmedPassword) {
+            setWifiUpdateError('Isi Nama WiFi atau Kata Sandi baru yang ingin diubah.');
+            return;
+        }
+        if (trimmedPassword && trimmedPassword.length < 8) {
+            setWifiUpdateError('Kata sandi WiFi baru minimal 8 karakter.');
+            return;
+        }
+
+        try {
+            setUpdatingWifi(true);
+            const res = await axios.post(`/api/public/portal/${token}/wifi`, {
+                ssid: trimmedSsid || null,
+                password: trimmedPassword || null,
+            });
+            setWifiUpdateSuccess(res.data?.message || 'Pengaturan WiFi berhasil diperbarui.');
+            setEditPassword('');
+            setShowWifiEditForm(false);
+            await loadPortalData();
+        } catch (err) {
+            setWifiUpdateError(err.response?.data?.message || 'Gagal mengubah pengaturan WiFi. Pastikan router dalam kondisi online.');
+        } finally {
+            setUpdatingWifi(false);
         }
     };
 
@@ -537,6 +579,101 @@ export default function CustomerPublicPortalPage() {
                                 </div>
                             )}
                         </div>
+                    </div>
+
+                    {/* SELF-SERVICE UBAH NAMA & SANDI WIFI */}
+                    <div className="pt-1 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-[11px] text-slate-400">
+                                Ingin mengganti nama WiFi atau kata sandi secara mandiri?
+                            </p>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setEditSsid(wifi.ssid || '');
+                                    setWifiUpdateError('');
+                                    setWifiUpdateSuccess('');
+                                    setShowWifiEditForm(!showWifiEditForm);
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition shadow"
+                            >
+                                <Lock size={13} />
+                                {showWifiEditForm ? 'Tutup Form Ubah WiFi' : 'Ubah Nama & Sandi WiFi'}
+                            </button>
+                        </div>
+
+                        {wifiUpdateSuccess && (
+                            <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-xs text-emerald-200 flex items-start gap-2">
+                                <CheckCircle2 size={15} className="text-emerald-400 shrink-0 mt-0.5" />
+                                <span>{wifiUpdateSuccess}</span>
+                            </div>
+                        )}
+
+                        {wifiUpdateError && (
+                            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-200 flex items-start gap-2">
+                                <AlertTriangle size={15} className="text-rose-400 shrink-0 mt-0.5" />
+                                <span>{wifiUpdateError}</span>
+                            </div>
+                        )}
+
+                        {showWifiEditForm && (
+                            <form onSubmit={handleUpdateWifi} className="p-4 rounded-2xl bg-slate-900/90 border border-emerald-500/30 space-y-3">
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                                        Nama Jaringan WiFi (SSID)
+                                    </label>
+                                    <input
+                                        type="text"
+                                        maxLength={32}
+                                        value={editSsid}
+                                        onChange={(e) => setEditSsid(e.target.value)}
+                                        placeholder="Masukkan nama WiFi..."
+                                        className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                                    />
+                                </div>
+
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                                        Kata Sandi WiFi Baru (Minimal 8 Karakter)
+                                    </label>
+                                    <div className="relative">
+                                        <input
+                                            type={showEditPassword ? 'text' : 'password'}
+                                            maxLength={63}
+                                            value={editPassword}
+                                            onChange={(e) => setEditPassword(e.target.value)}
+                                            placeholder="Kosongkan jika hanya ingin mengganti nama WiFi"
+                                            className="w-full rounded-xl bg-slate-800 border border-slate-700 px-3 py-2 pr-10 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowEditPassword(!showEditPassword)}
+                                            className="absolute right-2.5 top-2 text-slate-400 hover:text-white"
+                                        >
+                                            {showEditPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div className="flex justify-end gap-2 pt-1">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowWifiEditForm(false)}
+                                        className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition"
+                                    >
+                                        Batal
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={updatingWifi}
+                                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition disabled:opacity-50"
+                                    >
+                                        {updatingWifi ? <RefreshCw size={13} className="animate-spin" /> : <Check size={13} />}
+                                        {updatingWifi ? 'Mengirim ke Router...' : 'Simpan Perubahan WiFi'}
+                                    </button>
+                                </div>
+                            </form>
+                        )}
                     </div>
 
                     {/* CATATAN CUSTOMER SERVICE JIKA PASSWORD BELUM TERBACA */}

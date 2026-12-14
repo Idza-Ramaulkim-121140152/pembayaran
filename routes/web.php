@@ -152,7 +152,7 @@ Route::post('/invoice/{invoice}/konfirmasi', [\App\Http\Controllers\BillingContr
 
 // Public Customer Self-Service Portal API (Tanpa Login)
 Route::get('/api/public/portal/{token}', [\App\Http\Controllers\CustomerPublicPortalController::class, 'show'])->name('api.public.portal.show');
-Route::post('/api/public/portal/{token}/wifi', [\App\Http\Controllers\CustomerPublicPortalController::class, 'updateWifi'])->name('api.public.portal.wifi.update');
+Route::post('/api/public/portal/{token}/wifi', [\App\Http\Controllers\CustomerPublicPortalController::class, 'updateWifi'])->middleware('throttle:15,1')->name('api.public.portal.wifi.update');
 Route::post('/api/public/portal/{token}/block-device', [\App\Http\Controllers\CustomerPublicPortalController::class, 'blockDevice'])->name('api.public.portal.device.block');
 Route::post('/api/public/portal/{token}/unblock-device', [\App\Http\Controllers\CustomerPublicPortalController::class, 'unblockDevice'])->name('api.public.portal.device.unblock');
 Route::post('/api/public/portal/{token}/complaints', [\App\Http\Controllers\CustomerPublicPortalController::class, 'storeComplaint'])->name('api.public.portal.complaint.store');

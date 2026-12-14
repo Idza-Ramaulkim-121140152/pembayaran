@@ -73,11 +73,14 @@ class CustomerPublicPortalController extends Controller
                 }
             }
 
-            $ssid = $device['InternetGatewayDevice']['LANDevice']['1']['WLANConfiguration']['1']['SSID']['_value']
+            $ssid = ($deviceId ? Cache::get("genieacs_wifi_ssid_pending:{$deviceId}") : null)
+                ?? $this->genieAcsService->resolveWifiSsid($device)
+                ?? $device['InternetGatewayDevice']['LANDevice']['1']['WLANConfiguration']['1']['SSID']['_value']
                 ?? $device['VirtualParameters']['WlanSSID']['_value']
                 ?? null;
 
-            $wifiPassword = null;
+            $wifiPassword = ($deviceId ? Cache::get("genieacs_wifi_pw_pending:{$deviceId}") : null)
+                ?? $this->genieAcsService->resolveWifiPassword($device);
             $lanHosts = $this->genieAcsService->resolveAllConnectedHosts($device);
 
             $rxPower = $device['VirtualParameters']['RXPower']['_value'] ?? null;
@@ -266,7 +269,7 @@ class CustomerPublicPortalController extends Controller
                 'model' => $productClass,
                 'serial_number' => $serialNumber,
                 'ssid' => $ssid,
-                'password' => null, // Never expose WiFi passphrase on unauthenticated public token API
+                'password' => $wifiPassword,
                 'rx_power' => $rxPower,
                 'connected_hosts' => $lanHosts,
                 'blocked_devices' => $blockedDevices,
@@ -300,9 +303,76 @@ class CustomerPublicPortalController extends Controller
      */
     public function updateWifi(Request $request, string $token)
     {
-        return response()->json([
-            'message' => 'Fitur ganti kata sandi WiFi melalui portal pelanggan telah dinonaktifkan. Halaman ini saat ini difungsikan khusus untuk monitoring layanan. Silakan hubungi Customer Service jika Anda memerlukan perubahan kata sandi.',
-        ], 403);
+        $customer = $this->genieAcsService->resolveCustomerByPortalToken($token);
+
+        if (!$customer) {
+            return response()->json([
+                'message' => 'Tautan akses portal pelanggan tidak valid atau sudah tidak aktif.',
+            ], 404);
+        }
+
+        $validated = $request->validate([
+            'ssid' => ['nullable', 'string', 'min:1', 'max:32'],
+            'password' => ['nullable', 'string', 'min:8', 'max:63'],
+        ], [
+            'ssid.min' => 'Nama WiFi (SSID) minimal 1 karakter.',
+            'ssid.max' => 'Nama WiFi (SSID) maksimal 32 karakter.',
+            'password.min' => 'Kata sandi WiFi minimal 8 karakter.',
+            'password.max' => 'Kata sandi WiFi maksimal 63 karakter.',
+        ]);
+
+        $newSsid = isset($validated['ssid']) ? trim((string) $validated['ssid']) : null;
+        $newPassword = isset($validated['password']) ? trim((string) $validated['password']) : null;
+
+        if (($newSsid === null || $newSsid === '') && ($newPassword === null || $newPassword === '')) {
+            return response()->json([
+                'message' => 'Harap isi Nama WiFi (SSID) atau Kata Sandi baru yang ingin diubah.',
+            ], 422);
+        }
+
+        $pppoe = trim((string) $customer->pppoe_username);
+        if ($pppoe === '') {
+            return response()->json([
+                'message' => 'Akun router pelanggan belum tertaut dengan PPPoE.',
+            ], 422);
+        }
+
+        try {
+            $device = $this->genieAcsService->findDeviceByPppoe($pppoe);
+            $deviceId = (string) ($device['_id'] ?? '');
+            if ($deviceId === '') {
+                return response()->json([
+                    'message' => 'Perangkat router tidak ditemukan atau sedang offline di sistem ACS.',
+                ], 404);
+            }
+
+            $result = $this->genieAcsService->updateDeviceWifi($deviceId, [
+                'ssid' => $newSsid !== '' ? $newSsid : null,
+                'password' => $newPassword !== '' ? $newPassword : null,
+            ]);
+
+            $this->auditLogService->log('customer_portal.wifi_updated', $customer, [
+                'customer_id' => $customer->id,
+                'device_id' => $deviceId,
+                'ssid_changed' => $newSsid !== null && $newSsid !== '',
+                'password_changed' => $newPassword !== null && $newPassword !== '',
+                'updated_parameters' => $result['updated_parameters'] ?? 0,
+            ], null);
+
+            return response()->json([
+                'message' => 'Pengaturan WiFi berhasil dikirim ke router! Jika koneksi WiFi terputus, silakan sambungkan ulang menggunakan sandi baru.',
+                'data' => $result,
+            ]);
+        } catch (GenieAcsException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+            ], $e->status());
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json([
+                'message' => 'Gagal memperbarui pengaturan WiFi: ' . $e->getMessage(),
+            ], 500);
+        }
     }
 
     /**

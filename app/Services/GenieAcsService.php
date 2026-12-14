@@ -917,6 +917,7 @@ class GenieAcsService
 
         if ($newPassword !== null && $newPassword !== '') {
             Cache::forever("genieacs_wifi_pw:{$deviceId}", $newPassword);
+            Cache::put("genieacs_wifi_pw_pending:{$deviceId}", $newPassword, now()->addMinutes(3));
             $pppoe = $this->parameterValue($device, 'VirtualParameters.pppoeUsername')
                 ?: $this->parameterValue($device, 'VirtualParameters.pppoeUsername2')
                 ?: $this->parameterValue($device, 'InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username')
@@ -924,6 +925,9 @@ class GenieAcsService
             if ($pppoe !== '') {
                 Cache::forever("genieacs_wifi_pw:" . strtolower(trim($pppoe)), $newPassword);
             }
+        }
+        if ($newSsid !== null && $newSsid !== '') {
+            Cache::put("genieacs_wifi_ssid_pending:{$deviceId}", $newSsid, now()->addMinutes(3));
         }
 
         Cache::forget(self::SUMMARY_CACHE_KEY);
