@@ -291,7 +291,7 @@ export default function CustomerPublicPortalPage() {
 
 
                 {/* SECTION: PEMBERITAHUAN GANGGUAN ROUTER & FORM ADUAN */}
-                {disruption?.is_disrupted && (
+                {wifi.has_router && disruption?.is_disrupted && (
                     <div className="rounded-3xl bg-gradient-to-br from-rose-950/70 via-slate-800 to-amber-950/50 border-2 border-rose-500/40 p-5 shadow-2xl space-y-4">
                         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                             <div className="flex items-start gap-3">
@@ -490,9 +490,9 @@ export default function CustomerPublicPortalPage() {
                             </div>
                         </div>
 
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-slate-900/80 text-emerald-400 border border-slate-700">
+                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold bg-slate-900/80 border border-slate-700 ${!wifi.has_router ? 'text-amber-300' : isOnline ? 'text-emerald-400' : 'text-rose-400'}`}>
                             <Wifi size={13} />
-                            <span>{isOnline ? 'Sinyal Aktif' : 'Router Offline'}</span>
+                            <span>{!wifi.has_router ? 'Informasi Belum Tersedia' : isOnline ? 'Sinyal Aktif' : 'Router Offline'}</span>
                         </span>
                     </div>
 
@@ -502,10 +502,10 @@ export default function CustomerPublicPortalPage() {
                                 <Info size={18} className="text-amber-400 shrink-0 mt-0.5" />
                                 <div className="space-y-1">
                                     <p className="font-bold text-amber-300">
-                                        Router Belum Tertaut ke Sistem GenieACS
+                                        Informasi Router Belum Tersedia
                                     </p>
                                     <p className="text-[11px] leading-relaxed text-slate-300">
-                                        Perangkat router di lokasi Anda belum disinkronkan dengan sistem otomasi TR-069 kami. Untuk bantuan konfigurasi nama WiFi, kata sandi, atau pengecekan oleh teknisi, silakan hubungi Customer Service kami.
+                                        Data perangkat router di lokasi Anda belum tersedia pada sistem pemantauan otomatis kami. Jika Anda membutuhkan bantuan informasi WiFi, ganti kata sandi, atau pengecekan jaringan, silakan hubungi Customer Service kami.
                                     </p>
                                 </div>
                             </div>

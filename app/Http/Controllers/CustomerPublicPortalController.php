@@ -184,24 +184,26 @@ class CustomerPublicPortalController extends Controller
             ];
         }
 
-        // Disruption / Offline Detection (> 15 minutes)
+        // Disruption / Offline Detection (> 15 minutes) - hanya jika perangkat router sudah tertaut ke ACS
         $isOfflineOver15Min = false;
         $offlineDurationMinutes = 0;
         $lastActiveFormatted = null;
 
-        if ($lastInformAt) {
-            try {
-                $lastInformCarbon = Carbon::parse($lastInformAt);
-                $offlineDurationMinutes = (int) $lastInformCarbon->diffInMinutes(now());
-                $lastActiveFormatted = $lastInformCarbon->setTimezone('Asia/Jakarta')->format('d M Y H:i') . ' WIB';
-                if ($offlineDurationMinutes >= 15) {
-                    $isOfflineOver15Min = true;
+        if ($device) {
+            if ($lastInformAt) {
+                try {
+                    $lastInformCarbon = Carbon::parse($lastInformAt);
+                    $offlineDurationMinutes = (int) $lastInformCarbon->diffInMinutes(now());
+                    $lastActiveFormatted = $lastInformCarbon->setTimezone('Asia/Jakarta')->format('d M Y H:i') . ' WIB';
+                    if ($offlineDurationMinutes >= 15) {
+                        $isOfflineOver15Min = true;
+                    }
+                } catch (\Throwable) {
+                    $isOfflineOver15Min = !$isOnline;
                 }
-            } catch (\Throwable) {
-                $isOfflineOver15Min = !$isOnline;
+            } elseif (!$isOnline) {
+                $isOfflineOver15Min = true;
             }
-        } elseif (!$device || !$isOnline) {
-            $isOfflineOver15Min = true;
         }
 
         // Recent complaints from this customer

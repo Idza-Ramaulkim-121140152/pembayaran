@@ -1685,7 +1685,8 @@ class CustomerVerificationController extends Controller
             return;
         }
 
-        $portalUrl = rtrim((string) config('app.url'), '/') . '/customer/login';
+        $portalToken = app(\App\Services\GenieAcsService::class)->generateCustomerPortalToken($customer);
+        $portalUrl = rtrim((string) config('app.url'), '/') . '/portal-pelanggan/' . $portalToken;
         $message = app(BillingMessageTemplateService::class)->buildVerificationWelcomeMessage(
             $customer,
             $portalUrl,

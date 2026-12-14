@@ -99,16 +99,15 @@ class BillingMessageTemplateService
 
         $message = "Selamat datang di Rumah Kita Network.\n\n" .
             "Akun internet Anda sudah berhasil terdaftar dan layanan sudah aktif.\n\n" .
-            "Link akses dashboard pelanggan:\n" .
+            "Link Portal Pelanggan (Cek WiFi, Ganti Sandi & Tagihan):\n" .
             $portalUrl . "\n\n" .
-            "Informasi login pelanggan:\n" .
+            "Informasi akun pelanggan:\n" .
             "Username PPPoE: " . $pppoeUsername . "\n" .
-            "No. HP: " . $phone . "\n" .
-            "Password awal: " . $defaultPassword . "\n\n" .
+            "No. HP: " . $phone . "\n\n" .
             "Informasi paket:\n" .
             "Paket aktif: " . $packageName . "\n" .
             "Paket aktif sampai: " . $activeUntil . "\n\n" .
-            "Silakan login dan segera ganti password untuk keamanan akun Anda.\n\n" .
+            "Simpan link portal di atas untuk melihat info WiFi, mengganti sandi WiFi secara mandiri, dan memantau layanan Anda.\n\n" .
             "Salam hangat,\n" .
             "RUMAH KITA NETWORK POWERED BY PT. Megarap Mitra Solusi (MMS)";
 
