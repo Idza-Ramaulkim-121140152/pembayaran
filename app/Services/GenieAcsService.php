@@ -791,36 +791,68 @@ class GenieAcsService
 
         $parameterValues = [];
         $refreshPaths = [];
+        $updatedWlanPaths = [];
 
         // 1. If updating Password:
         if ($newPassword !== null && $newPassword !== '') {
-            $passwordPaths = collect($wifiTargets)->pluck('password_path')->filter()->unique()->values()->all();
-            foreach ($passwordPaths as $pPath) {
-                if (!str_starts_with($pPath, 'VirtualParameters.')) {
-                    $parameterValues[] = [$pPath, $newPassword, 'xsd:string'];
+            foreach ($wifiTargets as $wt) {
+                $pPath = $wt['password_path'] ?? null;
+                $basePath = $wt['path'] ?? null;
+
+                if ($pPath && !str_starts_with($pPath, 'VirtualParameters.')) {
+                    $valueToWrite = $newPassword;
+                    if (str_ends_with($pPath, '.PreSharedKey.1.PreSharedKey') || str_ends_with($pPath, '.Security.PreSharedKey')) {
+                        $currentPsk = (string) ($wt['current_password'] ?? '');
+                        $effectiveSsid = $newSsid ?: (string) ($wt['ssid'] ?? '');
+                        if ($effectiveSsid !== '' && (strlen($currentPsk) === 64 && ctype_xdigit($currentPsk))) {
+                            $valueToWrite = hash_pbkdf2('sha1', $newPassword, $effectiveSsid, 4096, 64);
+                        }
+                    }
+
+                    $parameterValues[] = [$pPath, $valueToWrite, 'xsd:string'];
                     $refreshPaths[] = $pPath;
                 }
-            }
 
-            $parameterValues[] = ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.KeyPassphrase', $newPassword, 'xsd:string'];
-            $parameterValues[] = ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase', $newPassword, 'xsd:string'];
-
-            $deduped = [];
-            foreach ($parameterValues as $pv) {
-                if (!str_starts_with($pv[0], 'VirtualParameters.')) {
-                    $deduped[$pv[0]] = $pv;
+                if ($basePath && str_starts_with($basePath, 'InternetGatewayDevice.')) {
+                    $updatedWlanPaths[] = $basePath;
+                    $wlanNode = data_get($device, $basePath, []);
+                    if (is_array($wlanNode)) {
+                        foreach ($this->collectWritableTr098PasswordParameters($wlanNode, $basePath, $newPassword) as $extraParam) {
+                            $parameterValues[] = $extraParam;
+                        }
+                        foreach ($this->collectWritableTr098SecurityParameters($wlanNode, $basePath) as $secParam) {
+                            $parameterValues[] = $secParam;
+                        }
+                    }
+                } elseif ($basePath && str_starts_with($basePath, 'Device.WiFi.AccessPoint.')) {
+                    $updatedWlanPaths[] = $basePath;
+                    $apNode = data_get($device, $basePath, []);
+                    if (is_array($apNode)) {
+                        foreach ($this->collectWritableTr181SecurityParameters($apNode, $basePath) as $secParam) {
+                            $parameterValues[] = $secParam;
+                        }
+                    }
                 }
             }
-            $parameterValues = array_values($deduped);
+
+            if (empty($parameterValues)) {
+                $parameterValues[] = ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.KeyPassphrase', $newPassword, 'xsd:string'];
+                $parameterValues[] = ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase', $newPassword, 'xsd:string'];
+                $refreshPaths[] = 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.KeyPassphrase';
+            }
         }
 
         // 2. If updating SSID Name:
         if ($newSsid !== null && $newSsid !== '') {
             $ssidPaths = [];
             foreach ($wifiTargets as $wt) {
+                $ssidPath = $wt['ssid_path'] ?? null;
                 $basePath = $wt['path'] ?? null;
-                if ($basePath && !str_starts_with($basePath, 'VirtualParameters.')) {
+                if ($ssidPath && !str_starts_with($ssidPath, 'VirtualParameters.')) {
+                    $ssidPaths[] = $ssidPath;
+                } elseif ($basePath && !str_starts_with($basePath, 'VirtualParameters.')) {
                     $ssidPaths[] = $basePath . '.SSID';
+                    $updatedWlanPaths[] = $basePath;
                 }
             }
             $ssidPaths = array_values(array_unique(array_filter($ssidPaths)));
@@ -834,6 +866,23 @@ class GenieAcsService
             }
         }
 
+        // 3. Re-commit Enable=true pada WLAN yang diubah agar radio / hostapd langsung menerapkan konfigurasi baru
+        foreach (array_values(array_unique($updatedWlanPaths)) as $wlanPath) {
+            $enableNode = data_get($device, "{$wlanPath}.Enable");
+            if (is_array($enableNode) && ($enableNode['_writable'] ?? true) !== false) {
+                $parameterValues[] = ["{$wlanPath}.Enable", true, 'xsd:boolean'];
+            }
+        }
+
+        // Deduplikasi sambil menjaga urutan parameter pertama (kompatibel dengan ekspektasi TR-069 & test)
+        $deduped = [];
+        foreach ($parameterValues as $pv) {
+            if (!str_starts_with($pv[0], 'VirtualParameters.') && !isset($deduped[$pv[0]])) {
+                $deduped[$pv[0]] = $pv;
+            }
+        }
+        $parameterValues = array_values($deduped);
+
         if (empty($parameterValues)) {
             throw new GenieAcsException('Tidak ada parameter WiFi yang dapat diubah pada perangkat ini.', 422);
         }
@@ -842,19 +891,28 @@ class GenieAcsService
             $this->postTask($deviceId, [
                 'name' => 'setParameterValues',
                 'parameterValues' => $parameterValues,
-            ], true, true, 5000);
+            ], true, true, 8000);
+        } catch (GenieAcsException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             report($e);
+            throw new GenieAcsException('Gagal mengirim perubahan WiFi ke router: ' . $e->getMessage(), 502);
         }
 
-        $refreshTarget = !empty($refreshPaths) ? $this->refreshObjectName($refreshPaths[0]) : 'InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.';
-        try {
-            $this->postTask($deviceId, [
-                'name' => 'refreshObject',
-                'objectName' => $refreshTarget,
-            ], false, true, 3000);
-        } catch (\Throwable) {
-            // Non-blocking
+        $refreshObjects = array_values(array_unique(array_map(
+            fn (string $p) => $this->refreshObjectName($p),
+            !empty($refreshPaths) ? $refreshPaths : ['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.KeyPassphrase']
+        )));
+
+        foreach ($refreshObjects as $refreshTarget) {
+            try {
+                $this->postTask($deviceId, [
+                    'name' => 'refreshObject',
+                    'objectName' => $refreshTarget,
+                ], false, true, 3000);
+            } catch (\Throwable) {
+                // Non-blocking
+            }
         }
 
         if ($newPassword !== null && $newPassword !== '') {
@@ -2165,12 +2223,81 @@ class GenieAcsService
             $targets[] = [
                 'ssid' => $ssidReference ? $ssidNames[$ssidReference] : "SSID {$apIndex}",
                 'path' => $basePath,
+                'ssid_path' => $ssidReference ? "{$ssidReference}.SSID" : null,
                 'password_path' => $passwordParameter['path'],
                 'current_password' => $passwordParameter['current_password'],
             ];
         }
 
         return $targets;
+    }
+
+    private function collectWritableTr098PasswordParameters(array $wlanNode, string $basePath, string $newPassword): array
+    {
+        $params = [];
+        foreach (['KeyPassphrase', 'PreSharedKey.1.KeyPassphrase', 'X_HW_KeyPassphrase', 'X_CMS_KeyPassphrase'] as $rel) {
+            $node = data_get($wlanNode, $rel);
+            if (is_array($node) && ($node['_writable'] ?? true) !== false) {
+                $params[] = [$basePath . '.' . $rel, $newPassword, 'xsd:string'];
+            }
+        }
+
+        return $params;
+    }
+
+    private function collectWritableTr098SecurityParameters(array $wlanNode, string $basePath): array
+    {
+        $params = [];
+
+        $beaconNode = data_get($wlanNode, 'BeaconType');
+        $currentBeacon = is_array($beaconNode) ? trim((string) $this->nodeValue($beaconNode)) : '';
+        $targetBeacon = in_array($currentBeacon, ['11i', 'WPAand11i'], true) ? $currentBeacon : '11i';
+
+        if (is_array($beaconNode) && ($beaconNode['_writable'] ?? true) !== false) {
+            $params[] = ["{$basePath}.BeaconType", $targetBeacon, 'xsd:string'];
+        }
+
+        $authNode = data_get($wlanNode, 'IEEE11iAuthenticationMode');
+        if (is_array($authNode) && ($authNode['_writable'] ?? true) !== false) {
+            $params[] = ["{$basePath}.IEEE11iAuthenticationMode", 'PSKAuthentication', 'xsd:string'];
+        }
+
+        $encNode = data_get($wlanNode, 'IEEE11iEncryptionModes');
+        if (is_array($encNode) && ($encNode['_writable'] ?? true) !== false) {
+            $currentEnc = trim((string) $this->nodeValue($encNode));
+            $targetEnc = in_array($currentEnc, ['AESEncryption', 'TKIPandAESEncryption'], true)
+                ? $currentEnc
+                : 'AESEncryption';
+            $params[] = ["{$basePath}.IEEE11iEncryptionModes", $targetEnc, 'xsd:string'];
+        }
+
+        if ($targetBeacon === 'WPAand11i') {
+            $wpaEncNode = data_get($wlanNode, 'WPAEncryptionModes');
+            if (is_array($wpaEncNode) && ($wpaEncNode['_writable'] ?? true) !== false) {
+                $currentWpaEnc = trim((string) $this->nodeValue($wpaEncNode));
+                $targetWpaEnc = in_array($currentWpaEnc, ['AESEncryption', 'TKIPandAESEncryption'], true)
+                    ? $currentWpaEnc
+                    : 'AESEncryption';
+                $params[] = ["{$basePath}.WPAEncryptionModes", $targetWpaEnc, 'xsd:string'];
+            }
+        }
+
+        return $params;
+    }
+
+    private function collectWritableTr181SecurityParameters(array $apNode, string $basePath): array
+    {
+        $params = [];
+        $modeNode = data_get($apNode, 'Security.ModeEnabled');
+        if (is_array($modeNode) && ($modeNode['_writable'] ?? true) !== false) {
+            $currentMode = trim((string) $this->nodeValue($modeNode));
+            $targetMode = in_array($currentMode, ['WPA2-Personal', 'WPA-WPA2-Personal'], true)
+                ? $currentMode
+                : 'WPA2-Personal';
+            $params[] = ["{$basePath}.Security.ModeEnabled", $targetMode, 'xsd:string'];
+        }
+
+        return $params;
     }
 
     private function firstWritablePasswordParameter(array $node, string $basePath, array $relativePaths): ?array

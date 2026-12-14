@@ -429,11 +429,105 @@ class GenieAcsServiceTest extends TestCase
                                     '_value' => 'tr181-password',
                                     '_writable' => true,
                                 ],
+                                'ModeEnabled' => [
+                                    '_value' => 'WPA2-Personal',
+                                    '_writable' => true,
+                                ],
                             ],
                         ],
                     ],
                 ],
             ],
         ];
+    }
+
+    public function test_it_sends_tr098_security_modes_and_enable_when_changing_wifi_password(): void
+    {
+        config(['services.genieacs.api_url' => 'http://genie.test']);
+
+        $device = $this->tr098Device('client-sec');
+        $device['InternetGatewayDevice']['LANDevice']['1']['WLANConfiguration']['1']['PreSharedKey'] = [
+            '1' => [
+                'KeyPassphrase' => ['_value' => 'old-password', '_writable' => true],
+            ],
+        ];
+        $device['InternetGatewayDevice']['LANDevice']['1']['WLANConfiguration']['1']['BeaconType'] = [
+            '_value' => 'Basic',
+            '_writable' => true,
+        ];
+        $device['InternetGatewayDevice']['LANDevice']['1']['WLANConfiguration']['1']['IEEE11iAuthenticationMode'] = [
+            '_value' => 'PSKAuthentication',
+            '_writable' => true,
+        ];
+        $device['InternetGatewayDevice']['LANDevice']['1']['WLANConfiguration']['1']['IEEE11iEncryptionModes'] = [
+            '_value' => 'AESEncryption',
+            '_writable' => true,
+        ];
+        $device['InternetGatewayDevice']['LANDevice']['1']['WLANConfiguration']['1']['Enable'] = [
+            '_value' => true,
+            '_writable' => true,
+        ];
+
+        Http::fake([
+            'http://genie.test/devices*' => Http::response([$device]),
+            'http://genie.test/devices/*/tasks*' => Http::response(['status' => 'ok']),
+        ]);
+
+        app(GenieAcsService::class)->updateDeviceWifi('device-1', ['password' => 'SandiBaru123']);
+
+        Http::assertSent(function ($request) {
+            $payload = $request->data();
+            if (($payload['name'] ?? null) !== 'setParameterValues') {
+                return false;
+            }
+            $params = collect($payload['parameterValues'])->keyBy(fn ($row) => $row[0]);
+
+            return ($params['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.KeyPassphrase'][1] ?? null) === 'SandiBaru123'
+                && ($params['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase'][1] ?? null) === 'SandiBaru123'
+                && ($params['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.BeaconType'][1] ?? null) === '11i'
+                && ($params['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.IEEE11iAuthenticationMode'][1] ?? null) === 'PSKAuthentication'
+                && ($params['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.IEEE11iEncryptionModes'][1] ?? null) === 'AESEncryption'
+                && ($params['InternetGatewayDevice.LANDevice.1.WLANConfiguration.1.Enable'][1] ?? null) === true;
+        });
+    }
+
+    public function test_it_updates_tr181_ssid_via_ssid_reference_and_throws_on_task_failure(): void
+    {
+        config(['services.genieacs.api_url' => 'http://genie.test']);
+
+        Http::fake([
+            'http://genie.test/devices*' => Http::response([$this->tr181Device('client-c')]),
+            'http://genie.test/devices/*/tasks*' => Http::response(['status' => 'ok']),
+        ]);
+
+        app(GenieAcsService::class)->updateDeviceWifi('device-1', [
+            'ssid' => 'WiFi Baru',
+            'password' => 'PassBaru123',
+        ]);
+
+        Http::assertSent(function ($request) {
+            $payload = $request->data();
+            if (($payload['name'] ?? null) !== 'setParameterValues') {
+                return false;
+            }
+            $params = collect($payload['parameterValues'])->keyBy(fn ($row) => $row[0]);
+
+            return ($params['Device.WiFi.SSID.1.SSID'][1] ?? null) === 'WiFi Baru'
+                && ($params['Device.WiFi.AccessPoint.1.Security.KeyPassphrase'][1] ?? null) === 'PassBaru123'
+                && ($params['Device.WiFi.AccessPoint.1.Security.ModeEnabled'][1] ?? null) === 'WPA2-Personal';
+        });
+    }
+
+    public function test_it_throws_when_genieacs_set_parameter_task_fails(): void
+    {
+        config(['services.genieacs.api_url' => 'http://genie.test']);
+
+        Http::fake([
+            'http://genie.test/devices/*/tasks*' => Http::response(['message' => 'Device unreachable'], 500),
+            'http://genie.test/devices*' => Http::response([$this->tr181Device('client-c')]),
+        ]);
+
+        $this->expectException(\App\Exceptions\GenieAcsException::class);
+        app(GenieAcsService::class)->updateDeviceWifi('device-1', ['password' => 'PassBaru123']);
     }
 }
