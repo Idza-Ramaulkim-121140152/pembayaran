@@ -220,7 +220,7 @@ class SystemHealthService
 
     private function alertHealthChange(SystemHealthCheck $record): void
     {
-        $this->internalAlertService->send(
+        $this->internalAlertService->sendToConfiguredRecipients(
             "[SYSTEM HEALTH]\n{$record->label}: {$record->status}\n{$record->message}\nWaktu: " . now()->timezone('Asia/Jakarta')->format('d-m-Y H:i:s') . ' WIB',
             'system_health_alert',
             ['check_key' => $record->check_key, 'status' => $record->status]

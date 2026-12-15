@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\NotificationLog;
+use App\Models\SiteSetting;
 use App\Models\User;
 use Illuminate\Support\Facades\Http;
 
@@ -24,6 +25,74 @@ class InternalAlertService
             ->all();
 
         $this->sendToRecipients($recipients, $message, $type, $meta, 'Tidak ada nomor internal role target.');
+    }
+
+    /**
+     * Kirim notifikasi internal ke nomor WhatsApp yang dipilih pada Pengaturan
+     * (Penerima Notifikasi Admin / Penerima Laporan Eksekutif), bukan ke teknisi.
+     */
+    public function sendToConfiguredRecipients(
+        string $message,
+        string $type,
+        array $meta = [],
+        array $fallbackRoles = [User::ROLE_SUPERADMIN, User::ROLE_ADMIN]
+    ): void {
+        $configured = $this->resolveConfiguredAlertRecipients();
+        if (!empty($configured)) {
+            $this->sendToRecipients($configured, $message, $type, $meta, 'Tidak ada nomor penerima pengaturan.');
+            return;
+        }
+
+        $this->send($message, $type, $meta, $fallbackRoles);
+    }
+
+    public function resolveConfiguredAlertRecipients(): array
+    {
+        $recipients = [];
+
+        try {
+            $verificationConfig = app(PaymentVerificationConfigService::class)->getConfig();
+            foreach (($verificationConfig['notification_recipients'] ?? []) as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                if (!($item['is_active'] ?? true)) {
+                    continue;
+                }
+                $phone = trim((string) ($item['phone'] ?? ''));
+                if ($phone !== '') {
+                    $recipients[] = [
+                        'phone' => $phone,
+                        'name' => trim((string) ($item['name'] ?? 'Admin')),
+                    ];
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        if (empty($recipients)) {
+            try {
+                $rawExec = trim((string) SiteSetting::get(ExecutiveDailyReportService::SETTING_RECIPIENTS, ''));
+                if ($rawExec !== '') {
+                    $execRecipients = app(ExecutiveDailyReportService::class)->getRecipients();
+                    foreach ($execRecipients as $item) {
+                        $phone = trim((string) ($item['phone'] ?? ''));
+                        if ($phone !== '') {
+                            $recipients[] = [
+                                'phone' => $phone,
+                                'name' => trim((string) ($item['name'] ?? 'Owner')),
+                            ];
+                        }
+                    }
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        return collect($recipients)
+            ->unique('phone')
+            ->values()
+            ->all();
     }
 
     public function sendToRecipients(array $recipients, string $message, string $type, array $meta = [], string $emptyReason = 'Tidak ada penerima notifikasi.'): void

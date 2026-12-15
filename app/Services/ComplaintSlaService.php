@@ -92,11 +92,10 @@ class ComplaintSlaService
                     ['breach_type' => $type, 'breached_at' => $now->toIso8601String()]
                 );
 
-                $this->internalAlertService->send(
+                $this->internalAlertService->sendToConfiguredRecipients(
                     $this->buildBreachMessage($ticket, $type),
                     'sla_breach_alert',
-                    ['complaint_id' => $ticket->id, 'breach_type' => $type],
-                    [User::ROLE_SUPERADMIN, User::ROLE_ADMIN, User::ROLE_TEKNISI]
+                    ['complaint_id' => $ticket->id, 'breach_type' => $type]
                 );
 
                 $created++;
