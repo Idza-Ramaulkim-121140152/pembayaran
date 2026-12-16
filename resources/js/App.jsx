@@ -69,6 +69,7 @@ const MassOutagePage = lazy(() => import('./pages/Portal/MassOutagePage'));
 const IsolirPage = lazy(() => import('./pages/Isolir/IsolirPage'));
 const PayrollPage = lazy(() => import('./pages/Payroll/PayrollPage'));
 const MutasiPage = lazy(() => import('./pages/Finance/MutasiPage'));
+const ReferralBonusPage = lazy(() => import('./pages/Finance/ReferralBonusPage'));
 const CashObligationCalendarPage = lazy(() => import('./pages/Finance/CashObligationCalendarPage'));
 const RevenuePredictionPage = lazy(() => import('./pages/Finance/RevenuePredictionPage'));
 const ReconciliationCenterPage = lazy(() => import('./pages/Finance/ReconciliationCenterPage'));
@@ -522,6 +523,7 @@ function App() {
 
                     {/* Mutasi & Keuangan */}
                     <Route path="/mutasi" element={<GuardedRoute permissionKey="finance.mutation.view" element={<MutasiPage />} />} />
+                    <Route path="/referral-bonuses" element={<GuardedRoute permissionKey="master.promo.manage" element={<ReferralBonusPage />} />} />
                     <Route path="/prediksi-pendapatan" element={<GuardedRoute permissionKey="finance.mutation.view" element={<RevenuePredictionPage />} />} />
                     <Route path="/keuangan/prediksi-pendapatan" element={<GuardedRoute permissionKey="finance.mutation.view" element={<RevenuePredictionPage />} />} />
                     <Route path="/kalender-kas" element={<GuardedRoute permissionKey="finance.mutation.view" element={<CashObligationCalendarPage />} />} />

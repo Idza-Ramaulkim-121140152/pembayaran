@@ -8,6 +8,7 @@ use App\Models\Customer;
 use App\Models\Invoice;
 use App\Models\PayrollMemberPayment;
 use App\Models\Pengeluaran;
+use App\Models\ReferralBonus;
 use App\Models\User;
 use App\Services\CompanyFinanceReceiverService;
 use Carbon\CarbonInterface;
@@ -417,6 +418,66 @@ class FinancialLedgerService
                 ],
             ]
         );
+    }
+
+    public function syncReferralBonus(ReferralBonus $bonus, ?int $actorId = null): ?FinancialTransaction
+    {
+        if (!$this->isReady()) {
+            return null;
+        }
+
+        $query = FinancialTransaction::query()
+            ->where('source', 'referral_bonus')
+            ->where('reference_type', ReferralBonus::class)
+            ->where('reference_id', $bonus->id);
+
+        if ($bonus->status !== ReferralBonus::STATUS_PAID || (float) $bonus->total_bonus <= 0) {
+            $query->delete();
+            if ($bonus->financial_transaction_id !== null) {
+                $bonus->forceFill(['financial_transaction_id' => null])->saveQuietly();
+            }
+            return null;
+        }
+
+        $countLabel = (int) $bonus->referral_count > 1 ? " ({$bonus->referral_count} pelanggan)" : '';
+        $description = "Bonus Ajak Teman: {$bonus->referrer_name} mengajak {$bonus->referred_name}{$countLabel}";
+        if (!empty($bonus->notes)) {
+            $description .= ' - ' . mb_substr(trim((string) $bonus->notes), 0, 100);
+        }
+
+        $transaction = FinancialTransaction::updateOrCreate(
+            [
+                'source' => 'referral_bonus',
+                'reference_type' => ReferralBonus::class,
+                'reference_id' => $bonus->id,
+            ],
+            [
+                'type' => 'expense',
+                'category' => 'promo_referral',
+                'description' => $description,
+                'amount' => (float) $bonus->total_bonus,
+                'transaction_date' => Carbon::parse($bonus->paid_at ?? now())->toDateString(),
+                'created_by' => $actorId ?? $bonus->paid_by ?? $bonus->created_by,
+                'updated_by' => $actorId ?? $bonus->paid_by,
+                'status' => FinancialTransaction::STATUS_CONFIRMED,
+                'meta' => [
+                    'referral_bonus_id' => $bonus->id,
+                    'referrer_customer_id' => $bonus->referrer_customer_id,
+                    'referrer_name' => $bonus->referrer_name,
+                    'referred_customer_id' => $bonus->referred_customer_id,
+                    'referred_name' => $bonus->referred_name,
+                    'referral_count' => (int) $bonus->referral_count,
+                    'bonus_per_referral' => (float) $bonus->bonus_per_referral,
+                    'payment_method' => $bonus->payment_method ?: 'tunai',
+                ],
+            ]
+        );
+
+        if ((int) $bonus->financial_transaction_id !== (int) $transaction->id) {
+            $bonus->forceFill(['financial_transaction_id' => $transaction->id])->saveQuietly();
+        }
+
+        return $transaction;
     }
 
     public function getSummary(): array

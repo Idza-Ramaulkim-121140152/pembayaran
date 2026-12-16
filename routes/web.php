@@ -878,6 +878,16 @@ Route::middleware(['auth', 'track.user.activity'])->group(function () {
         Route::delete('/api/promotions/{promotion}', [PromoController::class, 'destroy'])->name('api.promotions.destroy');
         Route::patch('/api/promotions/{promotion}/toggle', [PromoController::class, 'toggleActive'])->name('api.promotions.toggle');
 
+        // Program Ajak Teman Dapat Bonus (Referral Bonus)
+        Route::get('/referral-bonuses', fn() => view('app'))->middleware('permission:master.promo.manage')->name('referral-bonuses.index');
+        Route::middleware('permission:master.promo.manage')->group(function () {
+            Route::get('/api/referral-bonuses', [\App\Http\Controllers\ReferralBonusController::class, 'index'])->name('api.referral-bonuses.index');
+            Route::post('/api/referral-bonuses', [\App\Http\Controllers\ReferralBonusController::class, 'store'])->name('api.referral-bonuses.store');
+            Route::post('/api/referral-bonuses/{referralBonus}/confirm', [\App\Http\Controllers\ReferralBonusController::class, 'confirm'])->name('api.referral-bonuses.confirm');
+            Route::post('/api/referral-bonuses/{referralBonus}/cancel', [\App\Http\Controllers\ReferralBonusController::class, 'cancel'])->name('api.referral-bonuses.cancel');
+            Route::delete('/api/referral-bonuses/{referralBonus}', [\App\Http\Controllers\ReferralBonusController::class, 'destroy'])->name('api.referral-bonuses.destroy');
+        });
+
         // Site Settings API
         Route::get('/api/site-settings', [PromoController::class, 'settings'])->name('api.site-settings.index');
         Route::post('/api/site-settings', [PromoController::class, 'updateSettings'])->name('api.site-settings.update');
