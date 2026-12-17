@@ -20,6 +20,7 @@ export default function ReferralClaimPage() {
     const [saving, setSaving] = useState(false);
     const [saveSuccess, setSaveSuccess] = useState('');
     const [saveError, setSaveError] = useState('');
+    const [switchingType, setSwitchingType] = useState(false);
 
     const loadData = async () => {
         if (!token) return;
@@ -64,6 +65,23 @@ export default function ReferralClaimPage() {
         }
     };
 
+    const handleSwitchRewardType = async (nextType) => {
+        setSaveError('');
+        setSaveSuccess('');
+        try {
+            setSwitchingType(true);
+            const res = await axios.post(`/api/public/referral-claim/${token}/reward-type`, {
+                reward_type: nextType,
+            });
+            setSaveSuccess(res.data?.message || 'Pilihan metode penerimaan bonus berhasil diperbarui!');
+            await loadData();
+        } catch (err) {
+            setSaveError(err.response?.data?.message || 'Gagal mengubah metode penerimaan bonus.');
+        } finally {
+            setSwitchingType(false);
+        }
+    };
+
     if (loading) {
         return (
             <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4 text-slate-300 text-sm">
@@ -88,6 +106,9 @@ export default function ReferralClaimPage() {
     }
 
     const { referrer, bank_info, summary, referrals } = data;
+    const pendingReferrals = (referrals || []).filter((r) => r.status === 'pending');
+    const hasPending = pendingReferrals.length > 0;
+    const currentPendingMode = pendingReferrals.some((r) => r.reward_type === 'bill_discount') ? 'bill_discount' : 'cash';
 
     return (
         <div className="min-h-screen bg-slate-950 text-slate-100 pb-14">
@@ -132,6 +153,60 @@ export default function ReferralClaimPage() {
                         </div>
                     </div>
                 </div>
+
+                {/* Pilihan Metode Penerimaan Bonus (jika masih ada bonus pending) */}
+                {hasPending && (
+                    <div className="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-3">
+                        <div>
+                            <h3 className="text-sm font-bold text-white">Pilih Cara Penerimaan Bonus</h3>
+                            <p className="text-[11px] text-slate-400 mt-0.5">
+                                Anda bisa mencairkan bonus ke rekening, atau menjadikannya potongan tagihan bulan depan (1x pakai).
+                            </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                            <button
+                                type="button"
+                                disabled={switchingType}
+                                onClick={() => handleSwitchRewardType('cash')}
+                                className={`p-3.5 rounded-2xl border text-left transition disabled:opacity-60 ${
+                                    currentPendingMode === 'cash'
+                                        ? 'border-emerald-500 bg-emerald-500/15 text-white'
+                                        : 'border-slate-700 bg-slate-800/60 text-slate-300 hover:bg-slate-800'
+                                }`}
+                            >
+                                <div className="font-bold flex items-center justify-between">
+                                    <span>Transfer Bank / E-Wallet</span>
+                                    {currentPendingMode === 'cash' && <CheckCircle2 size={15} className="text-emerald-400" />}
+                                </div>
+                                <div className="text-[11px] text-slate-400 mt-1">
+                                    Bonus ditransfer ke rekening atau e-wallet Anda.
+                                </div>
+                            </button>
+
+                            {referrer.has_customer_account && (
+                                <button
+                                    type="button"
+                                    disabled={switchingType}
+                                    onClick={() => handleSwitchRewardType('bill_discount')}
+                                    className={`p-3.5 rounded-2xl border text-left transition disabled:opacity-60 ${
+                                        currentPendingMode === 'bill_discount'
+                                            ? 'border-indigo-500 bg-indigo-500/15 text-white'
+                                            : 'border-slate-700 bg-slate-800/60 text-slate-300 hover:bg-slate-800'
+                                    }`}
+                                >
+                                    <div className="font-bold flex items-center justify-between">
+                                        <span>Potongan Tagihan Bulan Depan</span>
+                                        {currentPendingMode === 'bill_discount' && <CheckCircle2 size={15} className="text-indigo-400" />}
+                                    </div>
+                                    <div className="text-[11px] text-slate-400 mt-1">
+                                        Otomatis memotong tagihan WiFi bulan berikutnya (1x pakai).
+                                    </div>
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                )}
 
                 {/* Form Rekening Bank / E-Wallet */}
                 <div className="rounded-3xl bg-slate-900 border border-slate-800 p-5 space-y-4">
@@ -241,9 +316,21 @@ export default function ReferralClaimPage() {
                                 <div className="text-right">
                                     <p className="font-extrabold text-emerald-300">{formatRupiah(r.total_bonus)}</p>
                                     {r.status === 'paid' ? (
-                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400">
-                                            <CheckCircle2 size={11} />
-                                            Sudah Diberikan
+                                        r.reward_type === 'bill_discount' || r.payment_method === 'bill_discount' ? (
+                                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-300">
+                                                <CheckCircle2 size={11} />
+                                                Potongan Tagihan #{r.applied_invoice?.invoice_link || r.applied_invoice_id}
+                                            </span>
+                                        ) : (
+                                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-400">
+                                                <CheckCircle2 size={11} />
+                                                Sudah Diberikan
+                                            </span>
+                                        )
+                                    ) : r.reward_type === 'bill_discount' ? (
+                                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-300">
+                                            <Clock size={11} />
+                                            Potongan Tagihan Bulan Depan
                                         </span>
                                     ) : (
                                         <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300">

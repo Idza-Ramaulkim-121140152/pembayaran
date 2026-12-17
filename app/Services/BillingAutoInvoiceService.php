@@ -303,6 +303,8 @@ class BillingAutoInvoiceService
                         'invoice_link' => uniqid('inv_'),
                     ]);
 
+                    app(\App\Services\ReferralBonusService::class)->applyPendingDiscountsToInvoice($invoice);
+
                     $this->ensureLegacyInvoiceItem($invoice, $customer, $matchedPackage);
                     $wasCreated = true;
                 });

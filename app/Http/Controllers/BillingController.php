@@ -393,7 +393,9 @@ class BillingController extends Controller
                 'invoice_link' => uniqid('inv_'),
             ]);
 
-            $this->ensureLegacyInvoiceItem($invoice, $customer, (float) $amount);
+            app(\App\Services\ReferralBonusService::class)->applyPendingDiscountsToInvoice($invoice);
+
+            $this->ensureLegacyInvoiceItem($invoice, $customer, (float) $invoice->amount);
         });
 
         // TODO: Kirim link invoice ke pelanggan jika perlu

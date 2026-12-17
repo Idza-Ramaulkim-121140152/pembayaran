@@ -40,6 +40,7 @@ export default function ReferralBonusPage() {
         referred_phone: '',
         bonus_per_referral: 25000,
         referral_count: 1,
+        reward_type: 'cash',
         confirm_now: false,
         payment_method: 'tunai',
         notes: '',
@@ -134,6 +135,7 @@ export default function ReferralBonusPage() {
                 referred_phone: '',
                 bonus_per_referral: 25000,
                 referral_count: 1,
+                reward_type: 'cash',
                 confirm_now: false,
                 payment_method: 'tunai',
                 notes: '',
@@ -163,6 +165,21 @@ export default function ReferralBonusPage() {
         } catch (err) {
             setError(err.response?.data?.message || 'Gagal mengkonfirmasi pemberian bonus.');
             setConfirmModal((prev) => ({ ...prev, saving: false }));
+        }
+    };
+
+    const handleToggleRewardType = async (item) => {
+        const nextType = item.reward_type === 'bill_discount' ? 'cash' : 'bill_discount';
+        setError('');
+        setSuccess('');
+        try {
+            const res = await apiClient.post(`/referral-bonuses/${item.id}/reward-type`, {
+                reward_type: nextType,
+            });
+            setSuccess(res.data?.message || 'Jenis bonus berhasil diperbarui.');
+            loadData(statusFilter, searchQuery);
+        } catch (err) {
+            setError(err.response?.data?.message || 'Gagal mengubah jenis bonus.');
         }
     };
 
@@ -400,20 +417,42 @@ export default function ReferralBonusPage() {
                                         </td>
                                         <td className="px-4 py-3">
                                             {item.status === 'paid' ? (
-                                                <div className="space-y-1">
-                                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[11px]">
-                                                        <CheckCircle2 size={12} />
-                                                        Sudah Diberikan ({item.payment_method || 'tunai'})
-                                                    </span>
-                                                    <div className="text-[11px] text-emerald-700 font-medium">
-                                                        Terpotong di Mutasi #{item.financial_transaction_id || '-'}
+                                                item.reward_type === 'bill_discount' || item.payment_method === 'bill_discount' ? (
+                                                    <div className="space-y-1">
+                                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold text-[11px]">
+                                                            <CheckCircle2 size={12} />
+                                                            Potongan Tagihan (Terpakai)
+                                                        </span>
+                                                        <div className="text-[11px] text-indigo-700 font-medium">
+                                                            Dipotong di Tagihan #{item.applied_invoice?.invoice_link || item.applied_invoice_id || '-'}
+                                                        </div>
                                                     </div>
-                                                </div>
+                                                ) : (
+                                                    <div className="space-y-1">
+                                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[11px]">
+                                                            <CheckCircle2 size={12} />
+                                                            Sudah Diberikan ({item.payment_method || 'tunai'})
+                                                        </span>
+                                                        <div className="text-[11px] text-emerald-700 font-medium">
+                                                            Terpotong di Mutasi #{item.financial_transaction_id || '-'}
+                                                        </div>
+                                                    </div>
+                                                )
                                             ) : item.status === 'cancelled' ? (
                                                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-600 font-semibold text-[11px]">
                                                     <XCircle size={12} />
                                                     Dibatalkan
                                                 </span>
+                                            ) : item.reward_type === 'bill_discount' ? (
+                                                <div className="space-y-1">
+                                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold text-[11px]">
+                                                        <Clock size={12} />
+                                                        Potongan Tagihan Bulan Depan
+                                                    </span>
+                                                    <div className="text-[11px] text-indigo-600">
+                                                        Otomatis potong tagihan berikutnya (1x pakai)
+                                                    </div>
+                                                </div>
                                             ) : (
                                                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[11px]">
                                                     <Clock size={12} />
@@ -448,22 +487,40 @@ export default function ReferralBonusPage() {
                                                     </>
                                                 )}
                                                 {item.status === 'pending' && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                            setConfirmModal({
-                                                                open: true,
-                                                                item,
-                                                                payment_method: item.account_number ? 'transfer' : 'tunai',
-                                                                notes: item.notes || '',
-                                                                saving: false,
-                                                            })
-                                                        }
-                                                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition"
-                                                    >
-                                                        <Wallet size={12} />
-                                                        Konfirmasi Diberikan &amp; Potong Mutasi
-                                                    </button>
+                                                    <>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleToggleRewardType(item)}
+                                                            className={`px-2.5 py-1.5 rounded-lg font-bold text-[11px] transition ${
+                                                                item.reward_type === 'bill_discount'
+                                                                    ? 'bg-amber-100 hover:bg-amber-200 text-amber-800'
+                                                                    : 'bg-indigo-100 hover:bg-indigo-200 text-indigo-800'
+                                                            }`}
+                                                            title="Ubah opsi hadiah antara Tunai/Transfer atau Potongan Tagihan Bulan Depan"
+                                                        >
+                                                            {item.reward_type === 'bill_discount'
+                                                                ? 'Ubah ke Tunai/Transfer'
+                                                                : 'Jadikan Potongan Tagihan'}
+                                                        </button>
+                                                        {item.reward_type !== 'bill_discount' && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    setConfirmModal({
+                                                                        open: true,
+                                                                        item,
+                                                                        payment_method: item.account_number ? 'transfer' : 'tunai',
+                                                                        notes: item.notes || '',
+                                                                        saving: false,
+                                                                    })
+                                                                }
+                                                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition"
+                                                            >
+                                                                <Wallet size={12} />
+                                                                Konfirmasi Diberikan &amp; Potong Mutasi
+                                                            </button>
+                                                        )}
+                                                    </>
                                                 )}
                                                 {item.status !== 'cancelled' && (
                                                     <button
@@ -608,6 +665,36 @@ export default function ReferralBonusPage() {
                             </div>
 
                             <div>
+                                <label className="block font-semibold text-gray-700 mb-1.5">Opsi Bentuk Hadiah</label>
+                                <div className="grid grid-cols-2 gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setForm((p) => ({ ...p, reward_type: 'cash' }))}
+                                        className={`p-2.5 rounded-xl border text-left transition ${
+                                            form.reward_type === 'cash'
+                                                ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
+                                                : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                                        }`}
+                                    >
+                                        <div className="font-bold">Hadiah Tunai / Transfer</div>
+                                        <div className="text-[11px] opacity-80">Dicairkan &amp; potong saldo mutasi</div>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setForm((p) => ({ ...p, reward_type: 'bill_discount', confirm_now: false }))}
+                                        className={`p-2.5 rounded-xl border text-left transition ${
+                                            form.reward_type === 'bill_discount'
+                                                ? 'border-indigo-500 bg-indigo-50 text-indigo-900'
+                                                : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                                        }`}
+                                    >
+                                        <div className="font-bold">Potongan Tagihan Bulan Depan</div>
+                                        <div className="text-[11px] opacity-80">1x pakai di invoice bulan berikutnya</div>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div>
                                 <label className="block font-semibold text-gray-700 mb-1">Catatan (Opsional)</label>
                                 <input
                                     type="text"
@@ -618,30 +705,38 @@ export default function ReferralBonusPage() {
                                 />
                             </div>
 
-                            <label className="flex items-center gap-2 p-3 rounded-xl border border-emerald-200 bg-emerald-50/50 cursor-pointer">
-                                <input
-                                    type="checkbox"
-                                    checked={form.confirm_now}
-                                    onChange={(e) => setForm((p) => ({ ...p, confirm_now: e.target.checked }))}
-                                    className="rounded text-emerald-600"
-                                />
-                                <span className="font-semibold text-emerald-900">
-                                    Bonus sudah diberikan sekarang &amp; langsung potong saldo mutasi
-                                </span>
-                            </label>
-
-                            {form.confirm_now && (
-                                <div>
-                                    <label className="block font-semibold text-gray-700 mb-1">Metode Pemberian Bonus</label>
-                                    <select
-                                        value={form.payment_method}
-                                        onChange={(e) => setForm((p) => ({ ...p, payment_method: e.target.value }))}
-                                        className="w-full rounded-lg border border-gray-300 px-3 py-2 bg-white"
-                                    >
-                                        <option value="tunai">Tunai (Cash)</option>
-                                        <option value="transfer">Transfer / E-Wallet</option>
-                                    </select>
+                            {form.reward_type === 'bill_discount' ? (
+                                <div className="p-3 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-900 text-[11px] font-medium">
+                                    Bonus ini akan otomatis mengurangi total tagihan bulan depan pengajak sebesar <b>{formatRupiah(totalBonusPreview)}</b> (hanya 1 kali pemakaian) dan <b>tidak</b> memotong saldo mutasi.
                                 </div>
+                            ) : (
+                                <>
+                                    <label className="flex items-center gap-2 p-3 rounded-xl border border-emerald-200 bg-emerald-50/50 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={form.confirm_now}
+                                            onChange={(e) => setForm((p) => ({ ...p, confirm_now: e.target.checked }))}
+                                            className="rounded text-emerald-600"
+                                        />
+                                        <span className="font-semibold text-emerald-900">
+                                            Bonus sudah diberikan sekarang &amp; langsung potong saldo mutasi
+                                        </span>
+                                    </label>
+
+                                    {form.confirm_now && (
+                                        <div>
+                                            <label className="block font-semibold text-gray-700 mb-1">Metode Pemberian Bonus</label>
+                                            <select
+                                                value={form.payment_method}
+                                                onChange={(e) => setForm((p) => ({ ...p, payment_method: e.target.value }))}
+                                                className="w-full rounded-lg border border-gray-300 px-3 py-2 bg-white"
+                                            >
+                                                <option value="tunai">Tunai (Cash)</option>
+                                                <option value="transfer">Transfer / E-Wallet</option>
+                                            </select>
+                                        </div>
+                                    )}
+                                </>
                             )}
 
                             <div className="flex justify-end gap-2 pt-2">

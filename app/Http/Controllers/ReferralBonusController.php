@@ -24,7 +24,7 @@ class ReferralBonusController extends Controller
         $search = trim((string) $request->query('search', ''));
 
         $query = ReferralBonus::query()
-            ->with(['paidByUser:id,name', 'financialTransaction:id,transaction_date,amount,status'])
+            ->with(['paidByUser:id,name', 'financialTransaction:id,transaction_date,amount,status', 'appliedInvoice:id,invoice_link,amount,invoice_date'])
             ->latest('id');
 
         if ($status !== '' && $status !== 'all') {
@@ -57,6 +57,9 @@ class ReferralBonusController extends Controller
         $summary = [
             'pending_count' => ReferralBonus::where('status', ReferralBonus::STATUS_PENDING)->count(),
             'pending_amount' => (float) ReferralBonus::where('status', ReferralBonus::STATUS_PENDING)->sum('total_bonus'),
+            'bill_discount_pending_amount' => (float) ReferralBonus::where('status', ReferralBonus::STATUS_PENDING)
+                ->where('reward_type', ReferralBonus::REWARD_BILL_DISCOUNT)
+                ->sum('total_bonus'),
             'paid_count' => ReferralBonus::where('status', ReferralBonus::STATUS_PAID)->count(),
             'paid_amount' => (float) ReferralBonus::where('status', ReferralBonus::STATUS_PAID)->sum('total_bonus'),
             'total_referrals' => (int) ReferralBonus::where('status', '!=', ReferralBonus::STATUS_CANCELLED)->sum('referral_count'),
@@ -121,6 +124,7 @@ class ReferralBonusController extends Controller
             'referred_phone' => 'nullable|string|max:40',
             'bonus_per_referral' => 'nullable|numeric|min:1000',
             'referral_count' => 'nullable|integer|min:1|max:100',
+            'reward_type' => 'nullable|string|in:cash,bill_discount',
             'confirm_now' => 'nullable|boolean',
             'payment_method' => 'nullable|string|in:tunai,transfer',
             'notes' => 'nullable|string|max:1000',
@@ -172,7 +176,17 @@ class ReferralBonusController extends Controller
         $bonusPerReferral = (float) ($validated['bonus_per_referral'] ?? 25000);
         $referralCount = (int) ($validated['referral_count'] ?? 1);
         $totalBonus = $bonusPerReferral * $referralCount;
-        $confirmNow = (bool) ($validated['confirm_now'] ?? false);
+        $rewardType = $validated['reward_type'] ?? ReferralBonus::REWARD_CASH;
+
+        if ($rewardType === ReferralBonus::REWARD_BILL_DISCOUNT && !$referrerCustomer) {
+            return response()->json([
+                'message' => 'Untuk opsi Potongan Tagihan Bulan Depan, pengajak harus dipilih dari daftar pelanggan aktif.',
+            ], 422);
+        }
+
+        $confirmNow = $rewardType === ReferralBonus::REWARD_BILL_DISCOUNT
+            ? false
+            : (bool) ($validated['confirm_now'] ?? false);
 
         $bonus = DB::transaction(function () use (
             $validated,
@@ -181,6 +195,7 @@ class ReferralBonusController extends Controller
             $bonusPerReferral,
             $referralCount,
             $totalBonus,
+            $rewardType,
             $confirmNow
         ) {
             $referrerName = trim((string) ($referrerCustomer?->name ?: $validated['referrer_name']));
@@ -209,6 +224,7 @@ class ReferralBonusController extends Controller
                 'bonus_per_referral' => $bonusPerReferral,
                 'referral_count' => $referralCount,
                 'total_bonus' => $totalBonus,
+                'reward_type' => $rewardType,
                 'status' => $confirmNow ? ReferralBonus::STATUS_PAID : ReferralBonus::STATUS_PENDING,
                 'paid_at' => $confirmNow ? now() : null,
                 'paid_by' => $confirmNow ? auth()->id() : null,
@@ -236,8 +252,10 @@ class ReferralBonusController extends Controller
         return response()->json([
             'message' => $confirmNow
                 ? 'Bonus Ajak Teman berhasil dicatat, dikonfirmasi diberikan, dan dipotong dari mutasi.'
-                : 'Catatan Bonus Ajak Teman berhasil disimpan (menunggu konfirmasi pemberian).',
-            'data' => $bonus->fresh(['paidByUser:id,name', 'financialTransaction:id,transaction_date,amount,status']),
+                : ($rewardType === ReferralBonus::REWARD_BILL_DISCOUNT
+                    ? 'Bonus Ajak Teman berhasil disimpan sebagai Potongan Tagihan Bulan Depan (otomatis memotong invoice berikutnya).'
+                    : 'Catatan Bonus Ajak Teman berhasil disimpan (menunggu konfirmasi pemberian).'),
+            'data' => $bonus->fresh(['paidByUser:id,name', 'financialTransaction:id,transaction_date,amount,status', 'appliedInvoice:id,invoice_link,amount,invoice_date']),
         ], 201);
     }
 
@@ -252,6 +270,12 @@ class ReferralBonusController extends Controller
         if ($referralBonus->status === ReferralBonus::STATUS_CANCELLED) {
             return response()->json([
                 'message' => 'Bonus yang sudah dibatalkan tidak dapat dikonfirmasi.',
+            ], 422);
+        }
+
+        if ($referralBonus->reward_type === ReferralBonus::REWARD_BILL_DISCOUNT) {
+            return response()->json([
+                'message' => 'Bonus ini diset sebagai Potongan Tagihan Bulan Depan dan akan otomatis memotong tagihan bulan berikutnya (tidak memotong mutasi). Ubah ke Tunai/Transfer terlebih dahulu jika ingin dicairkan manual.',
             ], 422);
         }
 
@@ -282,7 +306,40 @@ class ReferralBonusController extends Controller
 
         return response()->json([
             'message' => 'Bonus berhasil dikonfirmasi sudah diberikan dan saldo mutasi telah dipotong.',
-            'data' => $referralBonus->fresh(['paidByUser:id,name', 'financialTransaction:id,transaction_date,amount,status']),
+            'data' => $referralBonus->fresh(['paidByUser:id,name', 'financialTransaction:id,transaction_date,amount,status', 'appliedInvoice:id,invoice_link,amount,invoice_date']),
+        ]);
+    }
+
+    public function updateRewardType(Request $request, ReferralBonus $referralBonus)
+    {
+        if ($referralBonus->status !== ReferralBonus::STATUS_PENDING) {
+            return response()->json([
+                'message' => 'Hanya bonus yang masih menunggu pemberian yang bisa diubah jenis hadiahnya.',
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'reward_type' => 'required|string|in:cash,bill_discount',
+        ]);
+
+        if ($validated['reward_type'] === ReferralBonus::REWARD_BILL_DISCOUNT && !$referralBonus->referrer_customer_id) {
+            return response()->json([
+                'message' => 'Pengajak tidak terhubung ke data pelanggan sehingga tidak bisa dijadikan potongan tagihan.',
+            ], 422);
+        }
+
+        $referralBonus->reward_type = $validated['reward_type'];
+        $referralBonus->save();
+
+        $this->auditLogService->log('referral_bonus.reward_type_updated', $referralBonus, [
+            'reward_type' => $referralBonus->reward_type,
+        ], auth()->id());
+
+        return response()->json([
+            'message' => $referralBonus->reward_type === ReferralBonus::REWARD_BILL_DISCOUNT
+                ? 'Bonus berhasil diubah menjadi Potongan Tagihan Bulan Depan (1x pakai, tidak memotong mutasi).'
+                : 'Bonus berhasil diubah menjadi Hadiah Tunai / Transfer.',
+            'data' => $referralBonus->fresh(['paidByUser:id,name', 'financialTransaction:id,transaction_date,amount,status', 'appliedInvoice:id,invoice_link,amount,invoice_date']),
         ]);
     }
 
@@ -352,7 +409,7 @@ class ReferralBonusController extends Controller
             . "👥 *Pelanggan yang berhasil Anda ajak ({$totalReferralsCount} orang):*\n"
             . "{$referredNames}\n"
             . "💰 *Total Bonus Menunggu Pencairan:* *{$bonusFormatted}*\n\n"
-            . "Silakan buka link khusus Anda di bawah ini untuk *melengkapi informasi rekening Bank / E-Wallet* agar bonus dapat kami transfer, sekaligus memantau daftar pelanggan yang sudah Anda ajak:\n"
+            . "Silakan buka link khusus Anda di bawah ini untuk memilih metode penerimaan bonus (*Transfer Bank / E-Wallet* atau *Potongan Tagihan Bulan Depan*), sekaligus memantau daftar pelanggan yang sudah Anda ajak:\n"
             . "🔗 {$portalUrl}\n\n"
             . "Terima kasih banyak! 🙏\n"
             . "[Pesan Ini Dikirim Automatis oleh sistem]";
@@ -395,6 +452,7 @@ class ReferralBonusController extends Controller
     public function publicShow(string $token)
     {
         $records = ReferralBonus::query()
+            ->with('appliedInvoice:id,invoice_link,amount,invoice_date')
             ->where('referrer_token', $token)
             ->where('status', '!=', ReferralBonus::STATUS_CANCELLED)
             ->orderByDesc('id')
@@ -414,6 +472,7 @@ class ReferralBonusController extends Controller
                 'name' => $first->referrer_name,
                 'phone' => $first->referrer_phone,
                 'token' => $token,
+                'has_customer_account' => !empty($first->referrer_customer_id),
             ],
             'bank_info' => [
                 'bank_name' => $bankRecord?->bank_name ?? '',
@@ -424,6 +483,9 @@ class ReferralBonusController extends Controller
             'summary' => [
                 'total_referrals' => (int) $records->sum('referral_count'),
                 'pending_amount' => (float) $records->where('status', ReferralBonus::STATUS_PENDING)->sum('total_bonus'),
+                'bill_discount_pending_amount' => (float) $records->where('status', ReferralBonus::STATUS_PENDING)
+                    ->where('reward_type', ReferralBonus::REWARD_BILL_DISCOUNT)
+                    ->sum('total_bonus'),
                 'paid_amount' => (float) $records->where('status', ReferralBonus::STATUS_PAID)->sum('total_bonus'),
                 'total_amount' => (float) $records->sum('total_bonus'),
             ],
@@ -433,9 +495,18 @@ class ReferralBonusController extends Controller
                 'referred_phone' => $r->referred_phone,
                 'referral_count' => (int) $r->referral_count,
                 'total_bonus' => (float) $r->total_bonus,
+                'reward_type' => $r->reward_type ?: ReferralBonus::REWARD_CASH,
                 'status' => $r->status,
                 'payment_method' => $r->payment_method,
                 'paid_at' => $r->paid_at?->timezone('Asia/Jakarta')->format('d/m/Y H:i'),
+                'applied_invoice_id' => $r->applied_invoice_id,
+                'applied_at' => $r->applied_at?->timezone('Asia/Jakarta')->format('d/m/Y H:i'),
+                'applied_invoice' => $r->appliedInvoice ? [
+                    'id' => $r->appliedInvoice->id,
+                    'invoice_link' => $r->appliedInvoice->invoice_link,
+                    'amount' => (float) $r->appliedInvoice->amount,
+                    'invoice_date' => $r->appliedInvoice->invoice_date?->format('d/m/Y'),
+                ] : null,
                 'created_at' => $r->created_at?->timezone('Asia/Jakarta')->format('d/m/Y'),
             ])->values()->all(),
         ]);
@@ -483,6 +554,51 @@ class ReferralBonusController extends Controller
                 'account_holder' => trim($validated['account_holder']),
                 'submitted_at' => $now->copy()->timezone('Asia/Jakarta')->format('d/m/Y H:i') . ' WIB',
             ],
+        ]);
+    }
+
+    public function publicUpdateRewardType(Request $request, string $token)
+    {
+        $validated = $request->validate([
+            'reward_type' => 'required|string|in:cash,bill_discount',
+            'referral_id' => 'nullable|integer',
+        ]);
+
+        $pendingQuery = ReferralBonus::query()
+            ->where('referrer_token', $token)
+            ->where('status', ReferralBonus::STATUS_PENDING);
+
+        if (!empty($validated['referral_id'])) {
+            $pendingQuery->where('id', (int) $validated['referral_id']);
+        }
+
+        $pendingRecords = $pendingQuery->get();
+
+        if ($pendingRecords->isEmpty()) {
+            return response()->json([
+                'message' => 'Tidak ada bonus yang masih menunggu untuk diubah.',
+            ], 422);
+        }
+
+        if (
+            $validated['reward_type'] === ReferralBonus::REWARD_BILL_DISCOUNT
+            && $pendingRecords->contains(fn ($r) => empty($r->referrer_customer_id))
+        ) {
+            return response()->json([
+                'message' => 'Akun pelanggan Anda belum tertaut untuk potongan tagihan otomatis. Silakan pilih Transfer Bank / E-Wallet atau hubungi admin.',
+            ], 422);
+        }
+
+        ReferralBonus::query()
+            ->whereIn('id', $pendingRecords->pluck('id')->all())
+            ->update([
+                'reward_type' => $validated['reward_type'],
+            ]);
+
+        return response()->json([
+            'message' => $validated['reward_type'] === ReferralBonus::REWARD_BILL_DISCOUNT
+                ? 'Berhasil! Bonus Anda akan otomatis memotong tagihan bulan berikutnya (1x pakai).'
+                : 'Berhasil! Bonus Anda diatur ke pencairan Transfer Bank / E-Wallet.',
         ]);
     }
 }

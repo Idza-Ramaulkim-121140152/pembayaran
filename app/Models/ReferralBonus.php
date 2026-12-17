@@ -11,6 +11,9 @@ class ReferralBonus extends Model
     public const STATUS_PAID = 'paid';
     public const STATUS_CANCELLED = 'cancelled';
 
+    public const REWARD_CASH = 'cash';
+    public const REWARD_BILL_DISCOUNT = 'bill_discount';
+
     protected $fillable = [
         'referrer_customer_id',
         'referrer_name',
@@ -23,6 +26,7 @@ class ReferralBonus extends Model
         'referral_count',
         'total_bonus',
         'status',
+        'reward_type',
         'paid_at',
         'paid_by',
         'payment_method',
@@ -33,6 +37,8 @@ class ReferralBonus extends Model
         'wa_notified_at',
         'notes',
         'financial_transaction_id',
+        'applied_invoice_id',
+        'applied_at',
         'created_by',
     ];
 
@@ -41,6 +47,7 @@ class ReferralBonus extends Model
         'referral_count' => 'integer',
         'total_bonus' => 'float',
         'paid_at' => 'datetime',
+        'applied_at' => 'datetime',
         'bank_submitted_at' => 'datetime',
         'wa_notified_at' => 'datetime',
     ];
@@ -77,5 +84,10 @@ class ReferralBonus extends Model
     public function financialTransaction(): BelongsTo
     {
         return $this->belongsTo(FinancialTransaction::class, 'financial_transaction_id');
+    }
+
+    public function appliedInvoice(): BelongsTo
+    {
+        return $this->belongsTo(Invoice::class, 'applied_invoice_id');
     }
 }

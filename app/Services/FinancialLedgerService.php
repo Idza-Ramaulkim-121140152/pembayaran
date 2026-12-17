@@ -431,7 +431,11 @@ class FinancialLedgerService
             ->where('reference_type', ReferralBonus::class)
             ->where('reference_id', $bonus->id);
 
-        if ($bonus->status !== ReferralBonus::STATUS_PAID || (float) $bonus->total_bonus <= 0) {
+        if (
+            $bonus->reward_type === ReferralBonus::REWARD_BILL_DISCOUNT
+            || $bonus->status !== ReferralBonus::STATUS_PAID
+            || (float) $bonus->total_bonus <= 0
+        ) {
             $query->delete();
             if ($bonus->financial_transaction_id !== null) {
                 $bonus->forceFill(['financial_transaction_id' => null])->saveQuietly();

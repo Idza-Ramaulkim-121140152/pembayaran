@@ -445,6 +445,9 @@ class BillingDunningService
                         'status' => 'unpaid',
                         'invoice_link' => uniqid('inv_'),
                     ]);
+
+                    app(\App\Services\ReferralBonusService::class)->applyPendingDiscountsToInvoice($invoice);
+
                     $created = true;
                 });
             } catch (\Throwable $e) {

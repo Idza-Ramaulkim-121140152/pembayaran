@@ -211,4 +211,80 @@ class ReferralBonusTest extends TestCase
             'account_holder' => 'Sony Setiawan',
         ]);
     }
+
+    public function test_bill_discount_option_reduces_next_monthly_invoice_once_and_does_not_deduct_mutasi(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_SUPERADMIN]);
+
+        $package = \App\Models\Package::create([
+            'name' => 'Paket 200K',
+            'price' => 200000,
+            'speed' => '20 Mbps',
+            'is_active' => true,
+        ]);
+
+        $referrer = Customer::create([
+            'name' => 'Pelanggan A',
+            'phone' => '628111111111',
+            'package_type' => $package->name,
+            'activation_date' => now()->subDays(90)->toDateString(),
+            'is_active' => true,
+        ]);
+
+        $referred = Customer::create([
+            'name' => 'Pelanggan B',
+            'phone' => '628222222222',
+            'package_type' => $package->name,
+            'activation_date' => now()->subDays(2)->toDateString(),
+            'is_active' => true,
+        ]);
+
+        // Catat bonus Rp 25.000, lalu pelanggan memilih opsi Potongan Tagihan Bulan Depan melalui link publik
+        $createRes = $this->actingAs($admin)->postJson('/api/referral-bonuses', [
+            'referrer_customer_id' => $referrer->id,
+            'referred_customer_id' => $referred->id,
+            'bonus_per_referral' => 25000,
+            'referral_count' => 1,
+        ])->assertStatus(201);
+
+        $bonusId = $createRes->json('data.id');
+        $token = $createRes->json('data.referrer_token');
+
+        $this->postJson("/api/public/referral-claim/{$token}/reward-type", [
+            'reward_type' => 'bill_discount',
+        ])->assertOk();
+
+        $this->assertDatabaseHas('referral_bonuses', [
+            'id' => $bonusId,
+            'reward_type' => 'bill_discount',
+            'status' => 'pending',
+        ]);
+
+        // Bulan 1: Tagihan otomatis terbentuk -> harus menjadi 175.000 (200.000 - 25.000)
+        $billingService = app(\App\Services\BillingAutoInvoiceService::class);
+        $billingService->generateMonthlyInvoicesForDate(now());
+
+        $month1Invoice = \App\Models\Invoice::where('customer_id', $referrer->id)->latest('id')->first();
+        $this->assertNotNull($month1Invoice);
+        $this->assertEquals(175000.0, (float) $month1Invoice->amount);
+
+        // Bonus otomatis berstatus paid (terpakai), applied_invoice_id terisi, dan tidak ada mutasi keluar
+        $this->assertDatabaseHas('referral_bonuses', [
+            'id' => $bonusId,
+            'status' => 'paid',
+            'payment_method' => 'bill_discount',
+            'applied_invoice_id' => $month1Invoice->id,
+            'financial_transaction_id' => null,
+        ]);
+        $this->assertSame(0, FinancialTransaction::where('reference_type', 'referral_bonus')->count());
+
+        // Bulan 2: Tanpa ajak teman lagi -> tagihan kembali normal 200.000
+        $this->travel(1)->months();
+        $billingService->generateMonthlyInvoicesForDate(now());
+
+        $month2Invoice = \App\Models\Invoice::where('customer_id', $referrer->id)->latest('id')->first();
+        $this->assertNotNull($month2Invoice);
+        $this->assertNotSame($month1Invoice->id, $month2Invoice->id);
+        $this->assertEquals(200000.0, (float) $month2Invoice->amount);
+    }
 }
