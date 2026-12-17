@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
     Gift, Plus, Search, CheckCircle2, Clock, XCircle, Trash2,
-    Users, Wallet, Banknote, ArrowRightLeft, RefreshCw, UserPlus
+    Users, Wallet, Banknote, ArrowRightLeft, RefreshCw, UserPlus, Send, Copy, Landmark
 } from 'lucide-react';
 import apiClient from '../../services/api';
 import LoadingSpinner from '../../components/common/LoadingSpinner';
@@ -26,6 +26,7 @@ export default function ReferralBonusPage() {
     const [success, setSuccess] = useState('');
     const [statusFilter, setStatusFilter] = useState('all');
     const [searchQuery, setSearchQuery] = useState('');
+    const [sendingWaId, setSendingWaId] = useState(null);
 
     // Form Modal Catat Referral
     const [showCreateModal, setShowCreateModal] = useState(false);
@@ -193,6 +194,32 @@ export default function ReferralBonusPage() {
         }
     };
 
+    const handleSendPaymentInfo = async (item) => {
+        try {
+            setSendingWaId(item.id);
+            setError('');
+            setSuccess('');
+            const res = await apiClient.post(`/referral-bonuses/${item.id}/send-payment-info`);
+            setSuccess(res.data?.message || 'Informasi pembayaran berhasil dikirim ke WhatsApp pengajak.');
+            loadData(statusFilter, searchQuery);
+        } catch (err) {
+            setError(err.response?.data?.message || 'Gagal mengirim informasi pembayaran ke WhatsApp.');
+        } finally {
+            setSendingWaId(null);
+        }
+    };
+
+    const handleCopyPortalLink = async (item) => {
+        const url = item.portal_url || (item.referrer_token ? `${window.location.origin}/referral-klaim/${item.referrer_token}` : '');
+        if (!url) return;
+        try {
+            await navigator.clipboard.writeText(url);
+            setSuccess(`Link khusus pengajak (${item.referrer_name}) berhasil disalin: ${url}`);
+        } catch {
+            setError('Gagal menyalin link.');
+        }
+    };
+
     return (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -329,6 +356,7 @@ export default function ReferralBonusPage() {
                                 <tr>
                                     <th className="px-4 py-3 text-left">Pengajak (Penerima Bonus)</th>
                                     <th className="px-4 py-3 text-left">Pelanggan Baru Diajak</th>
+                                    <th className="px-4 py-3 text-left">Rekening Bank / E-Wallet</th>
                                     <th className="px-4 py-3 text-right">Kelipatan &amp; Nominal</th>
                                     <th className="px-4 py-3 text-left">Status &amp; Mutasi</th>
                                     <th className="px-4 py-3 text-right">Aksi</th>
@@ -346,6 +374,22 @@ export default function ReferralBonusPage() {
                                             <div className="text-gray-500">{item.referred_phone || '-'}</div>
                                             {item.notes && (
                                                 <div className="text-[11px] text-gray-400 mt-0.5">{item.notes}</div>
+                                            )}
+                                        </td>
+                                        <td className="px-4 py-3">
+                                            {item.account_number ? (
+                                                <div className="space-y-0.5">
+                                                    <div className="font-bold text-gray-900 flex items-center gap-1">
+                                                        <Landmark size={12} className="text-emerald-600" />
+                                                        {item.bank_name}
+                                                    </div>
+                                                    <div className="font-mono text-gray-700">{item.account_number}</div>
+                                                    <div className="text-[11px] text-gray-500">a.n. {item.account_holder}</div>
+                                                </div>
+                                            ) : (
+                                                <span className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full font-medium">
+                                                    Belum diisi pelanggan
+                                                </span>
                                             )}
                                         </td>
                                         <td className="px-4 py-3 text-right">
@@ -378,7 +422,31 @@ export default function ReferralBonusPage() {
                                             )}
                                         </td>
                                         <td className="px-4 py-3 text-right">
-                                            <div className="inline-flex items-center gap-1.5">
+                                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                                {item.status !== 'cancelled' && (
+                                                    <>
+                                                        <button
+                                                            type="button"
+                                                            disabled={sendingWaId === item.id || !item.referrer_phone}
+                                                            onClick={() => handleSendPaymentInfo(item)}
+                                                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] transition disabled:opacity-50"
+                                                            title="Kirim link pengisian rekening & cek referral ke WhatsApp pengajak"
+                                                        >
+                                                            <Send size={12} />
+                                                            {sendingWaId === item.id ? 'Mengirim...' : 'Kirim Info Pembayaran'}
+                                                        </button>
+                                                        {item.referrer_token && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleCopyPortalLink(item)}
+                                                                className="p-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700"
+                                                                title="Salin link khusus pengajak"
+                                                            >
+                                                                <Copy size={13} />
+                                                            </button>
+                                                        )}
+                                                    </>
+                                                )}
                                                 {item.status === 'pending' && (
                                                     <button
                                                         type="button"
@@ -386,7 +454,7 @@ export default function ReferralBonusPage() {
                                                             setConfirmModal({
                                                                 open: true,
                                                                 item,
-                                                                payment_method: 'tunai',
+                                                                payment_method: item.account_number ? 'transfer' : 'tunai',
                                                                 notes: item.notes || '',
                                                                 saving: false,
                                                             })
@@ -612,6 +680,11 @@ export default function ReferralBonusPage() {
                             <div>
                                 Mengajak: <strong>{confirmModal.item.referred_name}</strong> ({confirmModal.item.referral_count}x)
                             </div>
+                            {confirmModal.item.account_number && (
+                                <div className="pt-1 text-emerald-900">
+                                    Rekening Pengajak: <strong>{confirmModal.item.bank_name} • {confirmModal.item.account_number}</strong> (a.n. {confirmModal.item.account_holder})
+                                </div>
+                            )}
                             <div className="text-sm font-extrabold text-emerald-800 pt-1">
                                 Nominal Potong Mutasi: {formatRupiah(confirmModal.item.total_bonus)}
                             </div>

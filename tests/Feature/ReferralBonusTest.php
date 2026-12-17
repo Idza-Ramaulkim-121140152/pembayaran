@@ -149,4 +149,66 @@ class ReferralBonusTest extends TestCase
         $eligibleIdsAfter = collect($resAfter->json('eligible_referred_customers'))->pluck('id')->all();
         $this->assertSame([$olderEligible->id], $eligibleIdsAfter);
     }
+
+    public function test_send_payment_info_wa_and_public_referral_claim_bank_submission(): void
+    {
+        \Illuminate\Support\Facades\Http::fake([
+            '*/send' => \Illuminate\Support\Facades\Http::response(['success' => true], 200),
+        ]);
+
+        $admin = User::factory()->create(['role' => User::ROLE_SUPERADMIN]);
+        $referrer = Customer::create([
+            'name' => 'Sony',
+            'phone' => '6283840457092',
+            'activation_date' => now()->subDays(90)->toDateString(),
+            'is_active' => true,
+        ]);
+        $referred = Customer::create([
+            'name' => 'sarwo edi',
+            'phone' => '6283161779249',
+            'activation_date' => now()->subDays(2)->toDateString(),
+            'is_active' => true,
+        ]);
+
+        $createRes = $this->actingAs($admin)->postJson('/api/referral-bonuses', [
+            'referrer_customer_id' => $referrer->id,
+            'referred_customer_id' => $referred->id,
+        ])->assertStatus(201);
+
+        $bonusId = $createRes->json('data.id');
+        $token = $createRes->json('data.referrer_token');
+        $this->assertNotEmpty($token);
+
+        // 1. Admin klik Kirim Info Pembayaran -> WA dikirim ke pengajak berisi link khusus
+        $sendRes = $this->actingAs($admin)->postJson("/api/referral-bonuses/{$bonusId}/send-payment-info");
+        $sendRes->assertOk();
+        $this->assertStringContainsString('/referral-klaim/' . $token, (string) $sendRes->json('portal_url'));
+
+        \Illuminate\Support\Facades\Http::assertSent(function ($request) use ($token) {
+            return str_contains($request->url(), '/send')
+                && ($request->data()['phone'] ?? null) === '6283840457092'
+                && str_contains((string) ($request->data()['message'] ?? ''), '/referral-klaim/' . $token);
+        });
+
+        // 2. Pelanggan membuka link khusus tanpa login & melihat daftar orang yang diajak
+        $this->getJson("/api/public/referral-claim/{$token}")
+            ->assertOk()
+            ->assertJsonPath('referrer.name', 'Sony')
+            ->assertJsonPath('summary.total_referrals', 1)
+            ->assertJsonPath('referrals.0.referred_name', 'sarwo edi');
+
+        // 3. Pelanggan melengkapi info rekening bank
+        $this->postJson("/api/public/referral-claim/{$token}/bank", [
+            'bank_name' => 'BCA',
+            'account_number' => '1234567890',
+            'account_holder' => 'Sony Setiawan',
+        ])->assertOk();
+
+        $this->assertDatabaseHas('referral_bonuses', [
+            'id' => $bonusId,
+            'bank_name' => 'BCA',
+            'account_number' => '1234567890',
+            'account_holder' => 'Sony Setiawan',
+        ]);
+    }
 }

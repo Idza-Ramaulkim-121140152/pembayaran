@@ -38,6 +38,7 @@ const CustomerRegistrationForm = lazy(() => import('./pages/Customers/CustomerRe
 const CustomerProspectsPage = lazy(() => import('./pages/Customers/CustomerProspectsPage'));
 const PublicCustomerRegistrationPage = lazy(() => import('./pages/Public/PublicCustomerRegistrationPage'));
 const PromotionPage = lazy(() => import('./pages/Public/PromotionPage'));
+const ReferralClaimPage = lazy(() => import('./pages/Public/ReferralClaimPage'));
 const FaqPage = lazy(() => import('./pages/Public/FaqPage'));
 const TermsAndConditionsPage = lazy(() => import('./pages/Public/TermsAndConditionsPage'));
 const RefundPolicyPage = lazy(() => import('./pages/Public/RefundPolicyPage'));
@@ -222,7 +223,7 @@ function AppLayout({ children }) {
         '/privacy-policy',
         '/kebijakan-privasi',
     ];
-    const isInvoicePage = location.pathname.startsWith('/invoice/');
+    const isInvoicePage = location.pathname.startsWith('/invoice/') || location.pathname.startsWith('/referral-klaim/');
     const isCustomerRoute = location.pathname.startsWith('/customer/');
     const isPublicRegistration = location.pathname.startsWith('/registrasi') || location.pathname.startsWith('/daftar');
     const isPublicPortal = location.pathname.startsWith('/portal-pelanggan/') || location.pathname.startsWith('/portal_pelanggan/');
@@ -427,6 +428,7 @@ function App() {
                     {/* Public Promotion Page (Tanpa Login) */}
                     <Route path="/promo" element={<RouteSuspense><PromotionPage /></RouteSuspense>} />
                     <Route path="/promosi" element={<RouteSuspense><PromotionPage /></RouteSuspense>} />
+                    <Route path="/referral-klaim/:token" element={<RouteSuspense><ReferralClaimPage /></RouteSuspense>} />
 
                     {/* Public Legal & Verification Pages (iPaymu Compliance) */}
                     <Route path="/faq" element={<RouteSuspense><FaqPage /></RouteSuspense>} />

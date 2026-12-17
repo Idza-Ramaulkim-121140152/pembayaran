@@ -957,7 +957,7 @@ export default function MonitoringGenieAcsPage() {
 
                                     return (
                                         <tr
-                                            key={row.device_id ? `dev-${row.device_id}` : `cust-${cust?.id || idx}`}
+                                            key={row.device_id ? `dev-${row.device_id}-${cust?.id || 'unassigned'}` : `cust-${cust?.id || idx}`}
                                             className={`transition ${!hasAcs ? 'bg-amber-50/20 hover:bg-amber-50/50' : 'hover:bg-gray-50/70'}`}
                                         >
                                             {/* Pelanggan & Paket */}

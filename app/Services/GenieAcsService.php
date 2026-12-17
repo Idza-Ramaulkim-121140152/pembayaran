@@ -228,12 +228,22 @@ class GenieAcsService
         $packages = \App\Models\Package::query()->get(['id', 'name', 'speed', 'price', 'device_count']);
         $packagesByName = $packages->keyBy(fn($p) => strtolower(trim((string) $p->name)));
 
-        // Fetch all customers from database
+        // Fetch all customers from database (prioritize active & latest id when deduplicating same PPPoE)
         $customers = Customer::query()
             ->select('id', 'name', 'phone', 'address', 'pppoe_username', 'home_router_host', 'home_router_type', 'is_active', 'package_id', 'package_type')
             ->with('package:id,name,speed,price,device_count')
+            ->orderByDesc('is_active')
             ->orderBy('name')
-            ->get();
+            ->orderByDesc('id')
+            ->get()
+            ->unique(function (Customer $c) {
+                $pppoe = strtolower(trim((string) $c->pppoe_username));
+                if ($pppoe !== '') {
+                    return 'pppoe:' . $pppoe;
+                }
+                return 'id:' . $c->id;
+            })
+            ->values();
 
         // Index raw GenieACS devices by PPPoE, Serial, MAC, IP
         $devicesByPppoe = [];
@@ -423,7 +433,7 @@ class GenieAcsService
                 }
             }
 
-            if ($matchedDev) {
+            if ($matchedDev && !isset($assignedDeviceIds[$matchedDev['device_id']])) {
                 $customerDeviceMap[$c->id] = $matchedDev;
                 $assignedDeviceIds[$matchedDev['device_id']] = $c->id;
             }

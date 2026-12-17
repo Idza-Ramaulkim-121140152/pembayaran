@@ -124,4 +124,47 @@ class CustomerPublicPortalWifiTest extends TestCase
         $this->assertStringNotContainsString('/customer/login', $msg);
         $this->assertStringNotContainsString('Password awal:', $msg);
     }
+
+    public function test_genieacs_summary_deduplicates_duplicate_customer_pppoe_rows(): void
+    {
+        config(['services.genieacs.api_url' => 'http://genie.test']);
+        \Illuminate\Support\Facades\Cache::flush();
+
+        Customer::create([
+            'name' => 'ABDUL ROHMAN',
+            'phone' => '6283177140781',
+            'pppoe_username' => 'KALTAMKBU-abdul998',
+            'is_active' => false,
+        ]);
+        Customer::create([
+            'name' => 'ABDUL ROHMAN',
+            'phone' => '6283177140781',
+            'pppoe_username' => 'KALTAMKBU-abdul998',
+            'is_active' => true,
+        ]);
+
+        Http::fake([
+            'http://genie.test/devices*' => Http::response([
+                [
+                    '_id' => 'device-abdul-1',
+                    '_lastInform' => now()->subMinutes(2)->toIso8601String(),
+                    'DeviceID' => [
+                        'SerialNumber' => ['_value' => 'DF77-2601017599'],
+                        'ProductClass' => ['_value' => 'ONT Router'],
+                    ],
+                    'VirtualParameters' => [
+                        'pppoeUsername' => ['_value' => 'KALTAMKBU-abdul998'],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $summary = app(GenieAcsService::class)->getAllDevicesSummary(true);
+        $matchingRows = collect($summary['devices'])
+            ->filter(fn ($d) => ($d['pppoe_username'] ?? null) === 'KALTAMKBU-abdul998')
+            ->values();
+
+        $this->assertCount(1, $matchingRows);
+        $this->assertTrue((bool) $matchingRows[0]['customer']['is_active']);
+    }
 }

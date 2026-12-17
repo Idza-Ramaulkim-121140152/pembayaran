@@ -150,6 +150,11 @@ Route::get('/invoice-documents/{token}/download', [InvoiceDocumentController::cl
 Route::get('/invoice-documents/{token}/verify', [InvoiceDocumentController::class, 'verify'])->name('invoice-documents.public.verify');
 Route::post('/invoice/{invoice}/konfirmasi', [\App\Http\Controllers\BillingController::class, 'confirmPayment'])->name('invoice.confirm-payment');
 
+// Public Customer Referral Claim Portal (Tanpa Login)
+Route::get('/referral-klaim/{token}', fn() => view('app'))->name('public.referral-claim');
+Route::get('/api/public/referral-claim/{token}', [\App\Http\Controllers\ReferralBonusController::class, 'publicShow'])->name('api.public.referral-claim.show');
+Route::post('/api/public/referral-claim/{token}/bank', [\App\Http\Controllers\ReferralBonusController::class, 'publicSubmitBank'])->middleware('throttle:15,1')->name('api.public.referral-claim.bank');
+
 // Public Customer Self-Service Portal API (Tanpa Login)
 Route::get('/api/public/portal/{token}', [\App\Http\Controllers\CustomerPublicPortalController::class, 'show'])->name('api.public.portal.show');
 Route::post('/api/public/portal/{token}/wifi', [\App\Http\Controllers\CustomerPublicPortalController::class, 'updateWifi'])->middleware('throttle:15,1')->name('api.public.portal.wifi.update');
@@ -884,6 +889,7 @@ Route::middleware(['auth', 'track.user.activity'])->group(function () {
             Route::get('/api/referral-bonuses', [\App\Http\Controllers\ReferralBonusController::class, 'index'])->name('api.referral-bonuses.index');
             Route::post('/api/referral-bonuses', [\App\Http\Controllers\ReferralBonusController::class, 'store'])->name('api.referral-bonuses.store');
             Route::post('/api/referral-bonuses/{referralBonus}/confirm', [\App\Http\Controllers\ReferralBonusController::class, 'confirm'])->name('api.referral-bonuses.confirm');
+            Route::post('/api/referral-bonuses/{referralBonus}/send-payment-info', [\App\Http\Controllers\ReferralBonusController::class, 'sendPaymentInfo'])->name('api.referral-bonuses.send-payment-info');
             Route::post('/api/referral-bonuses/{referralBonus}/cancel', [\App\Http\Controllers\ReferralBonusController::class, 'cancel'])->name('api.referral-bonuses.cancel');
             Route::delete('/api/referral-bonuses/{referralBonus}', [\App\Http\Controllers\ReferralBonusController::class, 'destroy'])->name('api.referral-bonuses.destroy');
         });

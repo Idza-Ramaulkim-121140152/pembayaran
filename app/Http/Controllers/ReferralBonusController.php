@@ -3,9 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\Customer;
+use App\Models\NotificationLog;
 use App\Models\ReferralBonus;
 use App\Services\AuditLogService;
 use App\Services\FinancialLedgerService;
+use App\Services\WhatsAppGatewayService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -39,6 +41,18 @@ class ReferralBonusController extends Controller
         }
 
         $items = $query->paginate(20);
+        $items->getCollection()->transform(function (ReferralBonus $item) {
+            if (empty($item->referrer_token)) {
+                $item->referrer_token = ReferralBonus::generateReferrerToken(
+                    $item->referrer_customer_id,
+                    $item->referrer_phone,
+                    $item->referrer_name
+                );
+                $item->saveQuietly();
+            }
+            $item->setAttribute('portal_url', url('/referral-klaim/' . $item->referrer_token));
+            return $item;
+        });
 
         $summary = [
             'pending_count' => ReferralBonus::where('status', ReferralBonus::STATUS_PENDING)->count(),
@@ -169,10 +183,26 @@ class ReferralBonusController extends Controller
             $totalBonus,
             $confirmNow
         ) {
+            $referrerName = trim((string) ($referrerCustomer?->name ?: $validated['referrer_name']));
+            $referrerPhone = trim((string) ($referrerCustomer?->phone ?: ($validated['referrer_phone'] ?? ''))) ?: null;
+            $referrerToken = ReferralBonus::generateReferrerToken(
+                $referrerCustomer?->id,
+                $referrerPhone,
+                $referrerName
+            );
+
+            // Warisi info bank terakhir jika pengajak ini sudah pernah mengisi rekening sebelumnya
+            $existingBank = ReferralBonus::query()
+                ->where('referrer_token', $referrerToken)
+                ->whereNotNull('account_number')
+                ->latest('bank_submitted_at')
+                ->first();
+
             $bonus = ReferralBonus::create([
                 'referrer_customer_id' => $referrerCustomer?->id,
-                'referrer_name' => trim((string) ($referrerCustomer?->name ?: $validated['referrer_name'])),
-                'referrer_phone' => trim((string) ($referrerCustomer?->phone ?: ($validated['referrer_phone'] ?? ''))) ?: null,
+                'referrer_name' => $referrerName,
+                'referrer_phone' => $referrerPhone,
+                'referrer_token' => $referrerToken,
                 'referred_customer_id' => $referredCustomer?->id,
                 'referred_name' => trim((string) ($referredCustomer?->name ?: $validated['referred_name'])),
                 'referred_phone' => trim((string) ($referredCustomer?->phone ?: ($validated['referred_phone'] ?? ''))) ?: null,
@@ -183,6 +213,10 @@ class ReferralBonusController extends Controller
                 'paid_at' => $confirmNow ? now() : null,
                 'paid_by' => $confirmNow ? auth()->id() : null,
                 'payment_method' => $confirmNow ? ($validated['payment_method'] ?? 'tunai') : null,
+                'bank_name' => $existingBank?->bank_name,
+                'account_number' => $existingBank?->account_number,
+                'account_holder' => $existingBank?->account_holder,
+                'bank_submitted_at' => $existingBank?->bank_submitted_at,
                 'notes' => $validated['notes'] ?? null,
                 'created_by' => auth()->id(),
             ]);
@@ -278,6 +312,177 @@ class ReferralBonusController extends Controller
 
         return response()->json([
             'message' => 'Data bonus ajak teman berhasil dihapus.',
+        ]);
+    }
+
+    public function sendPaymentInfo(ReferralBonus $referralBonus)
+    {
+        $phone = trim((string) ($referralBonus->referrer_phone ?? ''));
+        if ($phone === '' || $phone === '0') {
+            return response()->json([
+                'message' => 'Nomor WhatsApp pengajak belum tersedia.',
+            ], 422);
+        }
+
+        if (empty($referralBonus->referrer_token)) {
+            $referralBonus->referrer_token = ReferralBonus::generateReferrerToken(
+                $referralBonus->referrer_customer_id,
+                $referralBonus->referrer_phone,
+                $referralBonus->referrer_name
+            );
+            $referralBonus->save();
+        }
+
+        $portalUrl = url('/referral-klaim/' . $referralBonus->referrer_token);
+        $allReferrals = ReferralBonus::query()
+            ->where('referrer_token', $referralBonus->referrer_token)
+            ->where('status', '!=', ReferralBonus::STATUS_CANCELLED)
+            ->orderByDesc('id')
+            ->get();
+
+        $pendingAmount = (float) $allReferrals->where('status', ReferralBonus::STATUS_PENDING)->sum('total_bonus');
+        $totalReferralsCount = (int) $allReferrals->sum('referral_count');
+        $referredNames = $allReferrals->pluck('referred_name')->filter()->unique()->take(5)->implode(', ');
+
+        $bonusFormatted = 'Rp ' . number_format($pendingAmount > 0 ? $pendingAmount : (float) $referralBonus->total_bonus, 0, ',', '.');
+
+        $message = "🎁 *PROGRAM AJAK TEMAN DAPAT BONUS - RUMAH KITA NETWORK*\n\n"
+            . "Halo Kak *{$referralBonus->referrer_name}*,\n"
+            . "Terima kasih telah mengajak teman bergabung bersama Rumah Kita Network! 🎉\n\n"
+            . "👥 *Pelanggan yang berhasil Anda ajak ({$totalReferralsCount} orang):*\n"
+            . "{$referredNames}\n"
+            . "💰 *Total Bonus Menunggu Pencairan:* *{$bonusFormatted}*\n\n"
+            . "Silakan buka link khusus Anda di bawah ini untuk *melengkapi informasi rekening Bank / E-Wallet* agar bonus dapat kami transfer, sekaligus memantau daftar pelanggan yang sudah Anda ajak:\n"
+            . "🔗 {$portalUrl}\n\n"
+            . "Terima kasih banyak! 🙏\n"
+            . "[Pesan Ini Dikirim Automatis oleh sistem]";
+
+        try {
+            $response = app(WhatsAppGatewayService::class)->send($phone, $message, $referralBonus->referrer_name, 30);
+            $json = $response->json();
+            $success = (bool) ($json['success'] ?? false);
+
+            NotificationLog::create([
+                'customer_id' => $referralBonus->referrer_customer_id,
+                'phone' => $phone,
+                'message' => $message,
+                'notice_id' => null,
+                'status' => $success ? 'sent' : 'failed',
+                'error' => $success ? null : ($json['error'] ?? 'Gagal mengirim WA via gateway'),
+            ]);
+
+            if (!$success) {
+                return response()->json([
+                    'message' => 'Gagal mengirim informasi pembayaran ke WhatsApp: ' . ($json['error'] ?? 'Gateway tidak merespons.'),
+                ], 502);
+            }
+        } catch (\Throwable $e) {
+            return response()->json([
+                'message' => 'Gagal terhubung ke WhatsApp Gateway: ' . $e->getMessage(),
+            ], 502);
+        }
+
+        $referralBonus->wa_notified_at = now();
+        $referralBonus->save();
+
+        return response()->json([
+            'message' => "Informasi pembayaran & link khusus berhasil dikirim ke WhatsApp {$referralBonus->referrer_name} ({$phone}).",
+            'portal_url' => $portalUrl,
+            'data' => $referralBonus->fresh(['paidByUser:id,name', 'financialTransaction:id,transaction_date,amount,status']),
+        ]);
+    }
+
+    public function publicShow(string $token)
+    {
+        $records = ReferralBonus::query()
+            ->where('referrer_token', $token)
+            ->where('status', '!=', ReferralBonus::STATUS_CANCELLED)
+            ->orderByDesc('id')
+            ->get();
+
+        if ($records->isEmpty()) {
+            return response()->json([
+                'message' => 'Link klaim bonus Ajak Teman tidak ditemukan atau sudah tidak aktif.',
+            ], 404);
+        }
+
+        $first = $records->first();
+        $bankRecord = $records->first(fn ($r) => !empty($r->account_number));
+
+        return response()->json([
+            'referrer' => [
+                'name' => $first->referrer_name,
+                'phone' => $first->referrer_phone,
+                'token' => $token,
+            ],
+            'bank_info' => [
+                'bank_name' => $bankRecord?->bank_name ?? '',
+                'account_number' => $bankRecord?->account_number ?? '',
+                'account_holder' => $bankRecord?->account_holder ?? '',
+                'submitted_at' => $bankRecord?->bank_submitted_at?->timezone('Asia/Jakarta')->format('d/m/Y H:i') . ($bankRecord?->bank_submitted_at ? ' WIB' : ''),
+            ],
+            'summary' => [
+                'total_referrals' => (int) $records->sum('referral_count'),
+                'pending_amount' => (float) $records->where('status', ReferralBonus::STATUS_PENDING)->sum('total_bonus'),
+                'paid_amount' => (float) $records->where('status', ReferralBonus::STATUS_PAID)->sum('total_bonus'),
+                'total_amount' => (float) $records->sum('total_bonus'),
+            ],
+            'referrals' => $records->map(fn (ReferralBonus $r) => [
+                'id' => $r->id,
+                'referred_name' => $r->referred_name,
+                'referred_phone' => $r->referred_phone,
+                'referral_count' => (int) $r->referral_count,
+                'total_bonus' => (float) $r->total_bonus,
+                'status' => $r->status,
+                'payment_method' => $r->payment_method,
+                'paid_at' => $r->paid_at?->timezone('Asia/Jakarta')->format('d/m/Y H:i'),
+                'created_at' => $r->created_at?->timezone('Asia/Jakarta')->format('d/m/Y'),
+            ])->values()->all(),
+        ]);
+    }
+
+    public function publicSubmitBank(Request $request, string $token)
+    {
+        $records = ReferralBonus::query()
+            ->where('referrer_token', $token)
+            ->where('status', '!=', ReferralBonus::STATUS_CANCELLED)
+            ->get();
+
+        if ($records->isEmpty()) {
+            return response()->json([
+                'message' => 'Link klaim bonus Ajak Teman tidak ditemukan.',
+            ], 404);
+        }
+
+        $validated = $request->validate([
+            'bank_name' => 'required|string|max:80',
+            'account_number' => 'required|string|max:60',
+            'account_holder' => 'required|string|max:150',
+        ], [
+            'bank_name.required' => 'Nama Bank atau E-Wallet wajib diisi.',
+            'account_number.required' => 'Nomor Rekening / E-Wallet wajib diisi.',
+            'account_holder.required' => 'Nama Pemilik Rekening wajib diisi.',
+        ]);
+
+        $now = now();
+        ReferralBonus::query()
+            ->where('referrer_token', $token)
+            ->where('status', '!=', ReferralBonus::STATUS_CANCELLED)
+            ->update([
+                'bank_name' => trim($validated['bank_name']),
+                'account_number' => trim($validated['account_number']),
+                'account_holder' => trim($validated['account_holder']),
+                'bank_submitted_at' => $now,
+            ]);
+
+        return response()->json([
+            'message' => 'Informasi rekening bank/e-wallet berhasil disimpan! Tim kami akan segera memproses transfer bonus Anda.',
+            'bank_info' => [
+                'bank_name' => trim($validated['bank_name']),
+                'account_number' => trim($validated['account_number']),
+                'account_holder' => trim($validated['account_holder']),
+                'submitted_at' => $now->copy()->timezone('Asia/Jakarta')->format('d/m/Y H:i') . ' WIB',
+            ],
         ]);
     }
 }
