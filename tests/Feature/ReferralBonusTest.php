@@ -94,4 +94,59 @@ class ReferralBonusTest extends TestCase
         $summaryAfterCancel = app(\App\Services\FinancialLedgerService::class)->getSummary();
         $this->assertEquals(500000.0, (float) $summaryAfterCancel['balance']);
     }
+
+    public function test_eligible_referred_customers_filters_60_days_excludes_claimed_and_sorts_newest_first(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_SUPERADMIN]);
+
+        $referrer = Customer::create([
+            'name' => 'Pelanggan Lama',
+            'phone' => '081100000001',
+            'activation_date' => now()->subDays(200)->toDateString(),
+            'is_active' => true,
+        ]);
+
+        $tooOld = Customer::create([
+            'name' => 'Terlalu Lama',
+            'phone' => '081100000002',
+            'activation_date' => now()->subDays(61)->toDateString(),
+            'is_active' => true,
+        ]);
+
+        $olderEligible = Customer::create([
+            'name' => 'Baru 20 Hari',
+            'phone' => '081100000003',
+            'activation_date' => now()->subDays(20)->toDateString(),
+            'is_active' => true,
+        ]);
+
+        $newestEligible = Customer::create([
+            'name' => 'Paling Baru',
+            'phone' => '081100000004',
+            'activation_date' => now()->subDays(1)->toDateString(),
+            'is_active' => true,
+        ]);
+
+        $res = $this->actingAs($admin)->getJson('/api/referral-bonuses');
+        $res->assertOk();
+
+        $eligibleIds = collect($res->json('eligible_referred_customers'))->pluck('id')->all();
+        $this->assertSame([$newestEligible->id, $olderEligible->id], $eligibleIds);
+
+        // Pelanggan > 60 hari ditolak saat submit
+        $this->actingAs($admin)->postJson('/api/referral-bonuses', [
+            'referrer_customer_id' => $referrer->id,
+            'referred_customer_id' => $tooOld->id,
+        ])->assertStatus(422);
+
+        // Setelah newestEligible diklaim, tidak boleh muncul lagi di dropdown
+        $this->actingAs($admin)->postJson('/api/referral-bonuses', [
+            'referrer_customer_id' => $referrer->id,
+            'referred_customer_id' => $newestEligible->id,
+        ])->assertStatus(201);
+
+        $resAfter = $this->actingAs($admin)->getJson('/api/referral-bonuses');
+        $eligibleIdsAfter = collect($resAfter->json('eligible_referred_customers'))->pluck('id')->all();
+        $this->assertSame([$olderEligible->id], $eligibleIdsAfter);
+    }
 }

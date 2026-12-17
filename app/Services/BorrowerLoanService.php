@@ -512,7 +512,7 @@ class BorrowerLoanService
             $loan->status = (int) $loan->settled_amount >= (int) $loan->amount
                 ? BorrowerLoan::STATUS_SETTLED
                 : BorrowerLoan::STATUS_OUTSTANDING;
-            $loan->occurred_at = $occurredAt;
+            $loan->occurred_at = $this->normalizeOccurredAt($occurredAt);
             $loan->notes = $notes;
             $loan->save();
 
@@ -575,6 +575,16 @@ class BorrowerLoanService
             ->value('total');
     }
 
+    private function normalizeOccurredAt(string $occurredAt): string
+    {
+        $trimmed = trim($occurredAt);
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $trimmed)) {
+            return $trimmed . ' ' . now('Asia/Jakarta')->format('H:i:s');
+        }
+
+        return $trimmed;
+    }
+
     public function createManualLoan(Borrower $borrower, int $amount, string $occurredAt, ?User $createdBy, ?string $notes = null): BorrowerLoan
     {
         if ($amount <= 0) {
@@ -591,7 +601,7 @@ class BorrowerLoanService
             'settled_amount' => 0,
             'status' => BorrowerLoan::STATUS_OUTSTANDING,
             'source' => 'manual_loan',
-            'occurred_at' => $occurredAt,
+            'occurred_at' => $this->normalizeOccurredAt($occurredAt),
             'notes' => $notes,
         ]);
     }

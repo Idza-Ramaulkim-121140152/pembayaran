@@ -33,8 +33,14 @@ function formatDate(value) {
 function extractDateKey(val) {
     if (!val) return '';
     if (typeof val === 'string') {
-        const match = val.match(/^\d{4}-\d{2}-\d{2}/);
-        if (match) return match[0];
+        const trimmed = val.trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+            return trimmed;
+        }
+        const offsetMatch = trimmed.match(/^(\d{4}-\d{2}-\d{2})[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?[+-]\d{2}:?\d{2}$/);
+        if (offsetMatch) {
+            return offsetMatch[1];
+        }
     }
     const d = new Date(val);
     if (!Number.isNaN(d.getTime())) {

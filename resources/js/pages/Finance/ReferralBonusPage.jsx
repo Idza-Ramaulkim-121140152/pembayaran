@@ -20,6 +20,7 @@ export default function ReferralBonusPage() {
         total_referrals: 0,
     });
     const [customers, setCustomers] = useState([]);
+    const [eligibleReferredCustomers, setEligibleReferredCustomers] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
@@ -69,6 +70,9 @@ export default function ReferralBonusPage() {
             if (Array.isArray(res.data?.customers)) {
                 setCustomers(res.data.customers);
             }
+            if (Array.isArray(res.data?.eligible_referred_customers)) {
+                setEligibleReferredCustomers(res.data.eligible_referred_customers);
+            }
         } catch (err) {
             setError(err.response?.data?.message || 'Gagal memuat data bonus Ajak Teman.');
         } finally {
@@ -87,7 +91,8 @@ export default function ReferralBonusPage() {
     }, [form.bonus_per_referral, form.referral_count]);
 
     const handleSelectCustomer = (fieldPrefix, customerId) => {
-        const found = customers.find((c) => String(c.id) === String(customerId));
+        const sourceList = fieldPrefix === 'referred' ? eligibleReferredCustomers : customers;
+        const found = sourceList.find((c) => String(c.id) === String(customerId));
         if (found) {
             setForm((prev) => ({
                 ...prev,
@@ -472,16 +477,16 @@ export default function ReferralBonusPage() {
                             </div>
 
                             <div className="p-3 rounded-xl bg-blue-50/60 border border-blue-200 space-y-2">
-                                <div className="font-bold text-blue-900">2. Pelanggan Baru yang Diajak</div>
+                                <div className="font-bold text-blue-900">2. Pelanggan Baru yang Diajak (Maks. Aktivasi 60 Hari Terakhir)</div>
                                 <select
                                     value={form.referred_customer_id}
                                     onChange={(e) => handleSelectCustomer('referred', e.target.value)}
                                     className="w-full rounded-lg border border-gray-300 px-3 py-2 bg-white"
                                 >
                                     <option value="">-- Pilih pelanggan baru (atau isi manual di bawah) --</option>
-                                    {customers.map((c) => (
+                                    {eligibleReferredCustomers.map((c) => (
                                         <option key={c.id} value={c.id}>
-                                            {c.name} ({c.phone || 'tanpa HP'})
+                                            {c.name} ({c.phone || 'tanpa HP'}){c.activation_date ? ` • Aktif ${c.activation_date}` : ''}
                                         </option>
                                     ))}
                                 </select>

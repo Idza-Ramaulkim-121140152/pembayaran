@@ -34,6 +34,11 @@ class BorrowerLoan extends Model
         'meta' => 'array',
     ];
 
+    protected function serializeDate(\DateTimeInterface $date): string
+    {
+        return \Carbon\Carbon::instance($date)->timezone('Asia/Jakarta')->toIso8601String();
+    }
+
     public function borrower()
     {
         return $this->belongsTo(Borrower::class);

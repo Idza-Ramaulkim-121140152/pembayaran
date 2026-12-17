@@ -58,10 +58,41 @@ class ReferralBonusController extends Controller
                 'area_code' => $c->area_code,
             ]);
 
+        $claimedReferredIds = ReferralBonus::query()
+            ->where('status', '!=', ReferralBonus::STATUS_CANCELLED)
+            ->whereNotNull('referred_customer_id')
+            ->pluck('referred_customer_id')
+            ->all();
+
+        $cutoffDate = now('Asia/Jakarta')->subDays(60)->startOfDay();
+
+        $eligibleReferredCustomers = Customer::query()
+            ->when(!empty($claimedReferredIds), fn ($q) => $q->whereNotIn('id', $claimedReferredIds))
+            ->where(function ($q) use ($cutoffDate) {
+                $q->where(function ($sub) use ($cutoffDate) {
+                    $sub->whereNotNull('activation_date')
+                        ->whereDate('activation_date', '>=', $cutoffDate->toDateString());
+                })->orWhere(function ($sub) use ($cutoffDate) {
+                    $sub->whereNull('activation_date')
+                        ->where('created_at', '>=', $cutoffDate);
+                });
+            })
+            ->orderByRaw('COALESCE(activation_date, created_at) DESC')
+            ->orderByDesc('id')
+            ->get(['id', 'name', 'phone', 'area_code', 'activation_date', 'created_at'])
+            ->map(fn ($c) => [
+                'id' => $c->id,
+                'name' => $c->name,
+                'phone' => $c->phone,
+                'area_code' => $c->area_code,
+                'activation_date' => $c->activation_date?->format('Y-m-d') ?? $c->created_at?->timezone('Asia/Jakarta')->format('Y-m-d'),
+            ]);
+
         return response()->json([
             'data' => $items,
             'summary' => $summary,
             'customers' => $customers,
+            'eligible_referred_customers' => $eligibleReferredCustomers,
         ]);
     }
 
@@ -110,6 +141,19 @@ class ReferralBonusController extends Controller
         $referredCustomer = !empty($validated['referred_customer_id'])
             ? Customer::find($validated['referred_customer_id'])
             : null;
+
+        if ($referredCustomer) {
+            $cutoffDate = now('Asia/Jakarta')->subDays(60)->startOfDay();
+            $effectiveActivation = $referredCustomer->activation_date
+                ? \Carbon\Carbon::parse($referredCustomer->activation_date, 'Asia/Jakarta')->startOfDay()
+                : $referredCustomer->created_at?->copy()->timezone('Asia/Jakarta')->startOfDay();
+
+            if ($effectiveActivation && $effectiveActivation->lt($cutoffDate)) {
+                return response()->json([
+                    'message' => 'Pelanggan yang diajak melewati batas maksimal aktivasi 60 hari kebelakang.',
+                ], 422);
+            }
+        }
 
         $bonusPerReferral = (float) ($validated['bonus_per_referral'] ?? 25000);
         $referralCount = (int) ($validated['referral_count'] ?? 1);
