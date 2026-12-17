@@ -260,9 +260,10 @@ class ReferralBonusTest extends TestCase
             'status' => 'pending',
         ]);
 
-        // Bulan 1: Tagihan otomatis terbentuk -> harus menjadi 175.000 (200.000 - 25.000)
-        $billingService = app(\App\Services\BillingAutoInvoiceService::class);
-        $billingService->generateMonthlyInvoicesForDate(now());
+        // Bulan 1: Tagihan terbentuk -> harus menjadi 175.000 (200.000 - 25.000)
+        $this->actingAs($admin)
+            ->postJson("/api/billing/{$referrer->id}/create-invoice", ['amount' => 200000])
+            ->assertOk();
 
         $month1Invoice = \App\Models\Invoice::where('customer_id', $referrer->id)->latest('id')->first();
         $this->assertNotNull($month1Invoice);
@@ -279,8 +280,11 @@ class ReferralBonusTest extends TestCase
         $this->assertSame(0, FinancialTransaction::where('reference_type', 'referral_bonus')->count());
 
         // Bulan 2: Tanpa ajak teman lagi -> tagihan kembali normal 200.000
+        $month1Invoice->update(['status' => 'paid', 'paid_at' => now()]);
         $this->travel(1)->months();
-        $billingService->generateMonthlyInvoicesForDate(now());
+        $this->actingAs($admin)
+            ->postJson("/api/billing/{$referrer->id}/create-invoice", ['amount' => 200000])
+            ->assertOk();
 
         $month2Invoice = \App\Models\Invoice::where('customer_id', $referrer->id)->latest('id')->first();
         $this->assertNotNull($month2Invoice);
