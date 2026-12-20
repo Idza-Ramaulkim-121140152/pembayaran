@@ -89,5 +89,15 @@ Schedule::command('qris:reconcile-settlements')
     ->timezone('Asia/Jakarta')
     ->withoutOverlapping();
 
+Schedule::command('noc:proactive-monitor')
+    ->everyThirtyMinutes()
+    ->timezone('Asia/Jakarta')
+    ->withoutOverlapping();
+
+Schedule::command('wa:process-delayed-ai')
+    ->everyMinute()
+    ->timezone('Asia/Jakarta')
+    ->withoutOverlapping();
+
 
 

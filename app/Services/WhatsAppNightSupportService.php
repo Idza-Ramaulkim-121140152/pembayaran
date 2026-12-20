@@ -9,6 +9,7 @@ use App\Models\Invoice;
 use App\Models\NotificationLog;
 use App\Models\Package;
 use App\Models\SiteSetting;
+use App\Models\WaPendingAiReply;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -17,11 +18,12 @@ use Illuminate\Support\Facades\Log;
 class WhatsAppNightSupportService
 {
     public const SETTING_ENABLED = 'wa_night_support_enabled';
-    public const SETTING_MODE = 'wa_ai_cs_mode'; // night_only | standby_24h | off
+    public const SETTING_MODE = 'wa_ai_cs_mode'; // night_only | standby_24h | delayed_fallback | off
     public const SETTING_START_HOUR = 'wa_night_support_start_hour'; // default 21 (21:00 WIB)
     public const SETTING_END_HOUR = 'wa_night_support_end_hour';     // default 8  (08:00 WIB)
     public const SETTING_COOLDOWN_MINUTES = 'wa_night_support_cooldown_minutes'; // default 30 menit
     public const SETTING_HUMAN_HANDOFF_MINUTES = 'wa_ai_cs_human_handoff_minutes'; // default 60 menit
+    public const SETTING_FALLBACK_DELAY_MINUTES = 'wa_ai_cs_fallback_delay_minutes'; // default 5 menit
 
     public function __construct(
         protected CustomerResolutionService $customerResolver,
@@ -32,7 +34,7 @@ class WhatsAppNightSupportService
     {
         $enabled = SiteSetting::get(self::SETTING_ENABLED, '1') !== '0';
         $mode = (string) SiteSetting::get(self::SETTING_MODE, 'night_only');
-        if (!in_array($mode, ['night_only', 'standby_24h', 'off'], true)) {
+        if (!in_array($mode, ['night_only', 'standby_24h', 'delayed_fallback', 'off'], true)) {
             $mode = 'night_only';
         }
         if (!$enabled) {
@@ -46,12 +48,13 @@ class WhatsAppNightSupportService
             'end_hour' => (int) SiteSetting::get(self::SETTING_END_HOUR, 8),
             'cooldown_minutes' => max(1, (int) SiteSetting::get(self::SETTING_COOLDOWN_MINUTES, 30)),
             'human_handoff_minutes' => max(5, (int) SiteSetting::get(self::SETTING_HUMAN_HANDOFF_MINUTES, 60)),
+            'fallback_delay_minutes' => max(1, min(60, (int) SiteSetting::get(self::SETTING_FALLBACK_DELAY_MINUTES, 5))),
         ];
     }
 
     public function updateConfig(array $data): array
     {
-        if (array_key_exists('mode', $data) && in_array($data['mode'], ['night_only', 'standby_24h', 'off'], true)) {
+        if (array_key_exists('mode', $data) && in_array($data['mode'], ['night_only', 'standby_24h', 'delayed_fallback', 'off'], true)) {
             SiteSetting::set(self::SETTING_MODE, $data['mode']);
             SiteSetting::set(self::SETTING_ENABLED, $data['mode'] === 'off' ? '0' : '1');
         } elseif (array_key_exists('enabled', $data)) {
@@ -70,6 +73,9 @@ class WhatsAppNightSupportService
         if (array_key_exists('human_handoff_minutes', $data)) {
             SiteSetting::set(self::SETTING_HUMAN_HANDOFF_MINUTES, (string) max(5, min(720, (int) $data['human_handoff_minutes'])));
         }
+        if (array_key_exists('fallback_delay_minutes', $data)) {
+            SiteSetting::set(self::SETTING_FALLBACK_DELAY_MINUTES, (string) max(1, min(60, (int) $data['fallback_delay_minutes'])));
+        }
 
         return $this->getConfig();
     }
@@ -82,14 +88,25 @@ class WhatsAppNightSupportService
         }
 
         if ($cfg['mode'] === 'standby_24h') {
-            return ['active' => true, 'mode' => 'standby_24h', 'reason' => 'standby_24h'];
+            return ['active' => true, 'mode' => 'standby_24h', 'reason' => 'standby_24h', 'delayed' => false];
         }
 
         $nightActive = $this->isNightShiftActive($time);
+        if ($cfg['mode'] === 'delayed_fallback') {
+            return [
+                'active' => true,
+                'mode' => 'delayed_fallback',
+                'reason' => $nightActive ? 'night_shift' : 'delayed_fallback',
+                'delayed' => !$nightActive,
+                'delay_minutes' => $cfg['fallback_delay_minutes'],
+            ];
+        }
+
         return [
             'active' => $nightActive,
             'mode' => 'night_only',
             'reason' => $nightActive ? 'night_shift' : 'daytime',
+            'delayed' => false,
         ];
     }
 
@@ -104,6 +121,19 @@ class WhatsAppNightSupportService
         foreach (array_unique($candidates) as $clean) {
             if ($clean !== '') {
                 Cache::put("wa_ai_human_handoff_{$clean}", true, now()->addMinutes($handoffMinutes));
+
+                // Batalkan antrean AI yang belum sempat membalas karena CS manusia sudah merespons
+                try {
+                    WaPendingAiReply::query()
+                        ->where('status', WaPendingAiReply::STATUS_PENDING)
+                        ->where('clean_phone', $clean)
+                        ->update([
+                            'status' => WaPendingAiReply::STATUS_CANCELLED_BY_HUMAN,
+                            'processed_at' => now(),
+                            'notes' => 'Dibatalkan otomatis karena CS manusia membalas.',
+                        ]);
+                } catch (\Throwable) {
+                }
             }
         }
     }
@@ -181,6 +211,17 @@ class WhatsAppNightSupportService
             ];
         }
 
+        // 0. Cek apakah pengirim adalah Owner / Admin / Teknisi yang memanggil AI Copilot 24/7
+        try {
+            $copilot = app(AiWaCopilotService::class);
+            $authorizedSender = $copilot->resolveAuthorizedSender($senderPhone ?: $senderLid);
+            if ($authorizedSender && $copilot->isCopilotCommand($messageText)) {
+                return $copilot->handleMessage($senderPhone ?: $senderLid, $messageText, $authorizedSender, !$forceTest);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('WhatsAppNightSupport Copilot check error: ' . $e->getMessage());
+        }
+
         // 1. Cek mode operasional AI CS (Malam saja vs CS Cadangan 24 Jam vs Off)
         $responderState = $this->isAiResponderActive($mockTime);
         if (!$forceTest && !$responderState['active']) {
@@ -200,11 +241,106 @@ class WhatsAppNightSupportService
 
         $cleanPhone = preg_replace('/\D/', '', $senderPhone ?: $senderLid);
 
+        // 1b. Cek apakah pelanggan sedang mengkonfirmasi aksi self-service (misal: YA untuk restart ONT)
+        if ($cleanPhone !== '' && Cache::has("wa_ai_pending_action_{$cleanPhone}")) {
+            $pendingAction = Cache::get("wa_ai_pending_action_{$cleanPhone}");
+            $lowerTrim = mb_strtolower(trim($messageText));
+            if (in_array($lowerTrim, ['ya', 'ya restart', 'iya', 'oke', 'ok', 'lanjut', 'boleh'], true)) {
+                Cache::forget("wa_ai_pending_action_{$cleanPhone}");
+                $pendingCustomer = !empty($pendingAction['customer_id']) ? Customer::find($pendingAction['customer_id']) : null;
+                if ($pendingCustomer && ($pendingAction['action'] ?? '') === 'reboot_ont') {
+                    $exec = app(AiLiveDiagnosticsService::class)->rebootCustomerOnt($pendingCustomer, 'whatsapp_ai_customer');
+                    $replyText = ($exec['ok'] ?? false)
+                        ? "🔄 *Restart Router Dijalankan*\n\nHalo Kak *{$pendingCustomer->name}*, {$exec['message']}\n\nJika setelah 3 menit internet masih bermasalah, silakan kabari kami kembali ya Kak 🙏"
+                        : "⚠️ Halo Kak *{$pendingCustomer->name}*, {$exec['message']}";
+                    $sendSuccess = $this->sendWhatsAppReply($senderPhone ?: $senderLid, $replyText, $pendingCustomer->id);
+
+                    return [
+                        'status' => 'self_service_executed',
+                        'action' => 'reboot_ont',
+                        'ok' => (bool) ($exec['ok'] ?? false),
+                        'customer_id' => $pendingCustomer->id,
+                        'send_success' => $sendSuccess,
+                        'reply_text' => $replyText,
+                    ];
+                }
+            } elseif (in_array($lowerTrim, ['tidak', 'batal', 'jangan', 'no'], true)) {
+                Cache::forget("wa_ai_pending_action_{$cleanPhone}");
+            }
+        }
+
+        // 1c. Self-service Ganti Password WiFi langsung via WA (format: GANTI WIFI <password_baru>)
+        if (preg_match('/^(?:ganti|ubah)\s+(?:(?:password|sandi)\s+)?wifi\s+(\S+)$/i', trim($messageText), $wifiMatches)) {
+            $wifiCustomer = $this->resolveCustomer($senderPhone, $senderLid, $senderName);
+            if ($wifiCustomer) {
+                $newPass = trim($wifiMatches[1]);
+                $wifiExec = app(AiLiveDiagnosticsService::class)->changeCustomerWifiPassword($wifiCustomer, $newPass, 'whatsapp_ai_customer');
+                $replyText = ($wifiExec['ok'] ?? false)
+                    ? "✅ *Password WiFi Diperbarui*\n\nHalo Kak *{$wifiCustomer->name}*, {$wifiExec['message']}"
+                    : "⚠️ Halo Kak *{$wifiCustomer->name}*, {$wifiExec['message']}";
+                $sendSuccess = $this->sendWhatsAppReply($senderPhone ?: $senderLid, $replyText, $wifiCustomer->id);
+
+                return [
+                    'status' => 'self_service_executed',
+                    'action' => 'change_wifi_password',
+                    'ok' => (bool) ($wifiExec['ok'] ?? false),
+                    'customer_id' => $wifiCustomer->id,
+                    'send_success' => $sendSuccess,
+                    'reply_text' => $replyText,
+                ];
+            }
+        }
+
         // 2. Cek apakah CS manusia baru saja membalas pelanggan ini (Human Handoff)
         if (!$forceTest && $cleanPhone !== '' && Cache::has("wa_ai_human_handoff_{$cleanPhone}")) {
             return [
                 'status' => 'ignored_human_handoff',
                 'message' => 'CS manusia sedang menangani percakapan dengan nomor ini. AI menjeda balasan otomatis.',
+            ];
+        }
+
+        // 2b. Mode delayed_fallback: pada jam kerja CS, tunggu N menit (default 5 menit) sebelum AI membalas
+        if (!$forceTest && ($responderState['delayed'] ?? false) === true && $cleanPhone !== '') {
+            $cooldownKey = "wa_night_cooldown_{$cleanPhone}";
+            if (Cache::has($cooldownKey)) {
+                return [
+                    'status' => 'cooldown_active',
+                    'message' => 'Pesan diterima, bot sedang dalam masa jeda (cooldown) untuk nomor ini.',
+                ];
+            }
+
+            $delayMinutes = max(1, (int) ($responderState['delay_minutes'] ?? 5));
+            $now = ($mockTime ?: now())->copy();
+            $existingPending = WaPendingAiReply::query()
+                ->where('status', WaPendingAiReply::STATUS_PENDING)
+                ->where('clean_phone', $cleanPhone)
+                ->latest('id')
+                ->first();
+
+            if ($existingPending) {
+                $existingPending->message = trim($existingPending->message . "\n" . $messageText);
+                $existingPending->save();
+                $pending = $existingPending;
+            } else {
+                $pending = WaPendingAiReply::create([
+                    'sender_phone' => $senderPhone ?: null,
+                    'sender_lid' => $senderLid ?: null,
+                    'clean_phone' => $cleanPhone,
+                    'sender_name' => $senderName ?: null,
+                    'message' => $messageText,
+                    'message_id' => $messageId ?: null,
+                    'status' => WaPendingAiReply::STATUS_PENDING,
+                    'received_at' => $now,
+                    'reply_due_at' => $now->copy()->addMinutes($delayMinutes),
+                ]);
+            }
+
+            return [
+                'status' => 'queued_for_delayed_ai',
+                'pending_id' => $pending->id,
+                'delay_minutes' => $delayMinutes,
+                'reply_due_at' => $pending->reply_due_at?->toIso8601String(),
+                'message' => "Menunggu balasan CS manusia selama {$delayMinutes} menit. Jika belum dibalas, AI akan membalas otomatis.",
             ];
         }
 
@@ -221,7 +357,7 @@ class WhatsAppNightSupportService
             ];
         }
 
-        // 4. Identifikasi Pelanggan via CustomerResolutionService & kumpulkan konteks nyata DB
+        // 4. Identifikasi Pelanggan via CustomerResolutionService & kumpulkan konteks nyata DB + Live Diagnostics
         $customer = $this->resolveCustomer($senderPhone, $senderLid, $senderName);
         $customerDisplayName = $customer?->name ?: ($senderName ?: 'Pelanggan');
         $context = $this->gatherCustomerContext($customer);
@@ -251,23 +387,35 @@ class WhatsAppNightSupportService
         );
 
         // 6. Buat Tiket Komplain Formal hanya jika bukan isolir/gangguan massal area & bukan sekadar tanya paket
+        $diag = $context['live_diagnostics'] ?? [];
+        $diagCode = $diag['diagnosis_code'] ?? null;
+        $computedPriority = $aiAnalysis['priority'] ?? null;
+        if (in_array($diagCode, ['optical_rx_critical', 'ont_offline'], true)) {
+            $computedPriority = 'high';
+        }
+
         $shouldCreateTicket = $customer
             && $contextReason === 'individual_ticket'
             && (($aiAnalysis['needs_ticket'] ?? true) !== false);
 
         if ($shouldCreateTicket) {
+            $symptomWithDiag = trim((string) ($aiAnalysis['symptom_summary'] ?? ''));
+            if (!empty($diag['diagnosis_summary'])) {
+                $symptomWithDiag = ($symptomWithDiag !== '' ? $symptomWithDiag . ' | ' : '')
+                    . 'Live Cek: ' . $diag['diagnosis_summary'];
+            }
             $complaint = $this->createComplaintTicket(
                 $customer,
                 $messageText,
                 $senderPhone,
-                $aiAnalysis['priority'] ?? null,
+                $computedPriority,
                 $aiAnalysis['category'] ?? null,
-                $aiAnalysis['symptom_summary'] ?? null
+                $symptomWithDiag !== '' ? $symptomWithDiag : null
             );
             $ticketNumber = $complaint->ticket_number ?? ('TCK-' . $complaint->id);
         }
 
-        // 7. Susun Pesan Respon Cerdas berbasis Konteks Pelanggan
+        // 7. Susun Pesan Respon Cerdas berbasis Konteks Pelanggan & Live Diagnostics
         $replyMessage = $this->buildContextAwareReply(
             $customerDisplayName,
             $messageText,
@@ -278,6 +426,22 @@ class WhatsAppNightSupportService
             $aiAnalysis,
             $responderState['mode']
         );
+
+        // Tawarkan remote reboot otomatis jika ONT online & perlu restart (bukan kasus redaman kritis/LOS)
+        if ($customer
+            && $cleanPhone !== ''
+            && $contextReason === 'individual_ticket'
+            && ($diag['can_remote_reboot'] ?? false) === true
+            && in_array($diagCode, ['pppoe_down_ont_online', 'healthy_online', 'high_connected_devices'], true)
+            && ($aiAnalysis['needs_ticket'] ?? true) !== false
+        ) {
+            Cache::put("wa_ai_pending_action_{$cleanPhone}", [
+                'action' => 'reboot_ont',
+                'customer_id' => $customer->id,
+            ], now()->addMinutes(10));
+
+            $replyMessage .= "\n\n🔄 *Bantuan Cepat:* Router Anda terpantau terjangkau dari sistem kami. Balas *YA* jika Anda ingin saya bantu restart router Anda dari jarak jauh sekarang.";
+        }
 
         // 8. Kirim balasan ke nomor WhatsApp pelanggan
         $targetPhone = $senderPhone ?: $senderLid;
@@ -427,6 +591,12 @@ class WhatsAppNightSupportService
         } catch (\Throwable) {
         }
 
+        $liveDiagnostics = null;
+        try {
+            $liveDiagnostics = app(AiLiveDiagnosticsService::class)->diagnoseCustomer($customer);
+        } catch (\Throwable) {
+        }
+
         return [
             'is_service_isolated' => (bool) $customer->is_service_isolated,
             'due_date' => $customer->due_date?->format('Y-m-d'),
@@ -435,6 +605,7 @@ class WhatsAppNightSupportService
             'unpaid_invoice' => $unpaidInvoiceData,
             'area_outage' => $areaOutageData,
             'onu_status' => $onuStatusData,
+            'live_diagnostics' => $liveDiagnostics,
             'packages' => $packages,
         ];
     }
@@ -466,8 +637,9 @@ class WhatsAppNightSupportService
                 . "1. Jika context_reason == 'isolated', jelaskan bahwa layanan sedang dalam status ISOLIR/terbatas karena tagihan belum lunas, sebutkan nominal & link invoice dari konteks jika ada, set needs_ticket=false, dan JANGAN menyuruh restart modem.\n"
                 . "2. Jika context_reason == 'area_outage', jelaskan bahwa di area pelanggan memang terdeteksi gangguan massal aktif dan tim sedang menanganinya, set needs_ticket=false.\n"
                 . "3. Jika pelanggan hanya bertanya harga paket/pasang baru/info umum (bukan keluhan gangguan), jawab ramah menggunakan daftar 'packages' di konteks dan set needs_ticket=false.\n"
-                . "4. Jika context_reason == 'individual_ticket' dan memang keluhan gangguan/teknis, berikan panduan cek lampu LOS/restart modem singkat dan beri tahu tim teknisi akan menindaklanjuti.\n"
-                . "5. Gunakan HANYA data/angka/link yang ada di konteks.\n"
+                . "4. Jika context_reason == 'individual_ticket' dan memang keluhan gangguan/teknis, periksa 'live_diagnostics': jika diagnosis_code == 'optical_rx_critical' sebutkan bahwa sinyal optik terdeteksi lemah/putus sehingga JANGAN suruh restart modem dan beritahu teknisi segera mengecek kabel; selain itu berikan panduan cek lampu LOS/restart modem singkat.\n"
+                . "5. Jika pelanggan ingin mengganti password WiFi, informasikan bisa langsung membalas dengan format: GANTI WIFI <password_baru> (minimal 8 karakter).\n"
+                . "6. Gunakan HANYA data/angka/link yang ada di konteks.\n"
                 . "\nData: " . json_encode([
                     'customer_name' => $customerName,
                     'mode' => $mode,
@@ -688,5 +860,60 @@ class WhatsAppNightSupportService
             }
             return false;
         }
+    }
+
+    /**
+     * Memproses antrean pesan WhatsApp yang belum dibalas CS manusia melebihi batas waktu (misal > 5 menit).
+     */
+    public function processDueDelayedReplies(?Carbon $now = null): array
+    {
+        $cutoff = $now ?: now();
+        $dueItems = WaPendingAiReply::query()
+            ->where('status', WaPendingAiReply::STATUS_PENDING)
+            ->where('reply_due_at', '<=', $cutoff)
+            ->orderBy('id')
+            ->limit(30)
+            ->get();
+
+        $replied = 0;
+        $cancelled = 0;
+
+        foreach ($dueItems as $item) {
+            if (Cache::has("wa_ai_human_handoff_{$item->clean_phone}")) {
+                $item->update([
+                    'status' => WaPendingAiReply::STATUS_CANCELLED_BY_HUMAN,
+                    'processed_at' => $cutoff,
+                    'notes' => 'CS manusia sudah membalas sebelum jatuh tempo AI.',
+                ]);
+                $cancelled++;
+                continue;
+            }
+
+            $result = $this->handleInboundMessage([
+                'sender_phone' => $item->sender_phone ?: '',
+                'sender_lid' => $item->sender_lid ?: '',
+                'sender_name' => $item->sender_name ?: '',
+                'message' => $item->message,
+                'message_id' => $item->message_id ?: ('DELAYED-' . $item->id),
+            ], $cutoff, true);
+
+            $cooldownMinutes = max(1, (int) SiteSetting::get(self::SETTING_COOLDOWN_MINUTES, 30));
+            if ($item->clean_phone !== '') {
+                Cache::put("wa_night_cooldown_{$item->clean_phone}", true, now()->addMinutes($cooldownMinutes));
+            }
+
+            $item->update([
+                'status' => WaPendingAiReply::STATUS_REPLIED_BY_AI,
+                'processed_at' => $cutoff,
+                'notes' => 'Auto-replied (' . ($result['status'] ?? 'replied') . ')',
+            ]);
+            $replied++;
+        }
+
+        return [
+            'processed' => $dueItems->count(),
+            'replied_by_ai' => $replied,
+            'cancelled_by_human' => $cancelled,
+        ];
     }
 }

@@ -120,11 +120,12 @@ class WhatsAppNightSupportController extends Controller
     public function updateAdminConfig(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'mode' => 'required|string|in:night_only,standby_24h,off',
+            'mode' => 'required|string|in:night_only,standby_24h,delayed_fallback,off',
             'start_hour' => 'required|integer|min:0|max:23',
             'end_hour' => 'required|integer|min:0|max:23',
             'cooldown_minutes' => 'required|integer|min:1|max:180',
             'human_handoff_minutes' => 'required|integer|min:5|max:720',
+            'fallback_delay_minutes' => 'nullable|integer|min:1|max:60',
         ]);
 
         $updated = $this->nightSupportService->updateConfig($validated);
