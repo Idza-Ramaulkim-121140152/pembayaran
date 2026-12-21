@@ -76,10 +76,13 @@ class WhatsAppNightSupportController extends Controller
             'is_night_shift_active' => $state['active'],
             'mode' => $cfg['mode'],
             'reason' => $state['reason'],
+            'delay_minutes' => $state['delay_minutes'] ?? 0,
             'current_time_wib' => now('Asia/Jakarta')->format('Y-m-d H:i:s'),
             'operating_hours' => [
                 'human_cs' => sprintf('%02d:00 - %02d:00 WIB', $cfg['end_hour'], $cfg['start_hour']),
-                'ai_night_support' => sprintf('%02d:00 - %02d:00 WIB', $cfg['start_hour'], $cfg['end_hour']),
+                'ai_night_support' => in_array($cfg['mode'], ['delayed_fallback', 'standby_24h'], true)
+                    ? '24 jam'
+                    : sprintf('%02d:00 - %02d:00 WIB', $cfg['start_hour'], $cfg['end_hour']),
             ],
         ]);
     }

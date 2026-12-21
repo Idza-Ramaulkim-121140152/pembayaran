@@ -235,6 +235,14 @@ Catatan fitur proyeksi keuangan:
 php artisan finance:snapshot-backfill --days=90
 ```
 
+#### AI CS WhatsApp 24 jam
+
+- Jalankan migrasi dan build frontend saat deploy. Migrasi `2026_12_21_000000` mengubah pengaturan AI CS yang aktif ke mode `delayed_fallback` dengan waktu tunggu 10 menit. Mode nonaktif tetap nonaktif.
+- Atur `WA_NIGHT_SUPPORT_WEBHOOK_URL` ke URL akhir Laravel dengan path `/api/whatsapp/webhooks/night-support` yang dapat dijangkau gateway. Gunakan HTTPS untuk koneksi antarmesin. Tanpa URL eksplisit, gateway menggunakan `APP_URL`. Pengalihan ke origin lain ditolak.
+- Isi `WA_NIGHT_SUPPORT_WEBHOOK_SECRET` dengan nilai acak yang sama di Laravel dan gateway. Pastikan `WA_NIGHT_SUPPORT_FORWARD_ENABLED=true`. Muat ulang konfigurasi Laravel dan restart proses gateway setelah perubahan. Pastikan sesi WhatsApp terhubung.
+- Periksa `php artisan schedule:list` dan log cron. Perintah `wa:process-delayed-ai` perlu berjalan setiap menit. Pemeriksaan pertama setelah tenggat memproses maksimal 30 percakapan per putaran. Waktu pengiriman juga bergantung pada antrean, pemrosesan AI, dan gateway.
+- Uji dari nomor pelanggan khusus pengujian. Kirim dua pesan teks dalam 10 menit tanpa balasan admin dan pastikan hanya satu balasan AI diterima. Ulangi dengan balasan admin sebelum tenggat dan periksa status `cancelled_by_human` di `wa_pending_ai_replies`. Tombol uji kirim langsung melewati antrean.
+
 ### 9. Monitoring & Logging
 
 #### Log Rotation

@@ -2131,7 +2131,7 @@ export default function PaymentVerificationPage() {
                                                 {aiCsData.runtime?.wa_gateway_connected ? 'WA Gateway Terhubung' : 'WA Gateway Offline'}
                                             </span>
                                             <span className={`px-2 py-0.5 rounded-full ${aiCsData.runtime?.active_now ? 'bg-blue-100 text-blue-800' : 'bg-gray-200 text-gray-700'}`}>
-                                                {aiCsData.runtime?.active_now ? 'Aktif Membalas Sekarang' : 'Standby (Di Luar Jam Aktif)'}
+                                                {aiCsData.runtime?.reason === 'delayed_fallback' ? 'Siaga 24 Jam - Admin Lebih Dulu' : aiCsData.runtime?.active_now ? 'Aktif Membalas Sekarang' : 'Standby (Di Luar Jam Aktif)'}
                                             </span>
                                         </div>
                                     </div>
@@ -2146,20 +2146,20 @@ export default function PaymentVerificationPage() {
                                         <div>
                                             <label className="block text-[11px] font-semibold text-gray-700 mb-1">Mode Operasi AI CS</label>
                                             <select
-                                                value={aiCsData.config?.mode || 'night_only'}
+                                                value={aiCsData.config?.mode || 'delayed_fallback'}
                                                 onChange={(e) => setAiCsData((prev) => ({
                                                     ...prev,
                                                     config: { ...prev.config, mode: e.target.value },
                                                 }))}
                                                 className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-2 text-xs"
                                             >
-                                                <option value="delayed_fallback">CS Manusia Dulu (AI Balas Otomatis Jika Tidak Dibalas &gt; {aiCsData.config?.fallback_delay_minutes ?? 5} Menit)</option>
+                                                <option value="delayed_fallback">24 Jam - Tunggu Admin {aiCsData.config?.fallback_delay_minutes ?? 10} Menit</option>
                                                 <option value="standby_24h">CS Cadangan 24 Jam (Langsung balas jika admin belum balas)</option>
                                                 <option value="night_only">Mode Jaga Malam (Hanya di luar jam kerja)</option>
                                                 <option value="off">Nonaktif</option>
                                             </select>
                                         </div>
-                                        <div>
+                                        <div hidden={aiCsData.config?.mode === 'delayed_fallback'}>
                                             <label className="block text-[11px] font-semibold text-gray-700 mb-1">Jam Malam (Mulai - Selesai WIB)</label>
                                             <div className="flex items-center gap-1.5">
                                                 <input
@@ -2187,7 +2187,7 @@ export default function PaymentVerificationPage() {
                                                 />
                                             </div>
                                         </div>
-                                        <div>
+                                        <div hidden={aiCsData.config?.mode === 'delayed_fallback'}>
                                             <label className="block text-[11px] font-semibold text-gray-700 mb-1">Cooldown / Jeda Admin (Menit)</label>
                                             <div className="flex items-center gap-1.5">
                                                 <input
@@ -2223,14 +2223,14 @@ export default function PaymentVerificationPage() {
                                             <div>
                                                 <div className="font-bold text-indigo-900">Batas Waktu Tunggu Balasan CS Manusia (Menit)</div>
                                                 <div className="text-[11px] text-indigo-700">
-                                                    Jika CS/Admin belum membalas chat pelanggan melewati batas menit ini, AI otomatis membalas (dengan Live Diagnostics MikroTik &amp; GenieACS).
+                                                    Berlaku 24 jam. Waktu dihitung dari pesan pertama yang belum dijawab. Pesan susulan digabung tanpa mengulang waktu tunggu. Balasan admin membatalkan antrean AI.
                                                 </div>
                                             </div>
                                             <input
                                                 type="number"
                                                 min="1"
                                                 max="60"
-                                                value={aiCsData.config?.fallback_delay_minutes ?? 5}
+                                                value={aiCsData.config?.fallback_delay_minutes ?? 10}
                                                 onChange={(e) => setAiCsData((prev) => ({
                                                     ...prev,
                                                     config: { ...prev.config, fallback_delay_minutes: Number(e.target.value) },

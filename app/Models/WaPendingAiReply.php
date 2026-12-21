@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class WaPendingAiReply extends Model
 {
+    public const STATUS_PROCESSING = 'processing';
     public const STATUS_PENDING = 'pending';
     public const STATUS_REPLIED_BY_AI = 'replied_by_ai';
     public const STATUS_CANCELLED_BY_HUMAN = 'cancelled_by_human';

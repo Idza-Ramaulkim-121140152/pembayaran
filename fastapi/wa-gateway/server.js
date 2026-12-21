@@ -1291,18 +1291,16 @@ async function postToWebhook(payload, headers) {
 }
 
 function getNightSupportCandidateUrls() {
-    const urls = [];
-    if (process.env.WA_NIGHT_SUPPORT_WEBHOOK_URL) {
-        urls.push(process.env.WA_NIGHT_SUPPORT_WEBHOOK_URL.trim());
+    // Jangan kirim isi chat dan secret ke server lain saat webhook yang dikonfigurasi gagal.
+    const explicitUrl = process.env.WA_NIGHT_SUPPORT_WEBHOOK_URL?.trim();
+    if (explicitUrl) return [explicitUrl];
+
+    const urls = [NIGHT_SUPPORT_WEBHOOK_URL];
+    if (['localhost', '127.0.0.1'].includes(new URL(NIGHT_SUPPORT_WEBHOOK_URL).hostname)) {
+        urls.push('http://127.0.0.1/api/whatsapp/webhooks/night-support');
+        urls.push('http://localhost/api/whatsapp/webhooks/night-support');
+        urls.push('http://127.0.0.1:8000/api/whatsapp/webhooks/night-support');
     }
-    if (process.env.APP_URL) {
-        const appUrl = process.env.APP_URL.trim().replace(/\/+$/, '');
-        urls.push(`${appUrl}/api/whatsapp/webhooks/night-support`);
-    }
-    urls.push('https://rumahkitanet.my.id/api/whatsapp/webhooks/night-support');
-    urls.push('http://127.0.0.1/api/whatsapp/webhooks/night-support');
-    urls.push('http://localhost/api/whatsapp/webhooks/night-support');
-    urls.push('http://127.0.0.1:8000/api/whatsapp/webhooks/night-support');
 
     return [...new Set(urls.filter(Boolean))];
 }
@@ -1322,11 +1320,15 @@ async function postToNightSupportWebhook(payload, headers) {
             });
 
             if ([301, 302, 307, 308].includes(res.status) && res.headers.has('location')) {
-                const redirectedUrl = new URL(res.headers.get('location'), targetUrl).toString();
+                const redirectedUrl = new URL(res.headers.get('location'), targetUrl);
+                if (redirectedUrl.origin !== new URL(targetUrl).origin) {
+                    throw new Error('Gunakan URL webhook akhir di WA_NIGHT_SUPPORT_WEBHOOK_URL.');
+                }
                 res = await fetch(redirectedUrl, {
                     method: 'POST',
                     headers,
                     body: JSON.stringify(payload),
+                    redirect: 'manual',
                 });
             }
 
@@ -1355,7 +1357,9 @@ async function handleInboundCandidate(sourceEvent, msg) {
     // Lewati pesan outbound ke kontak/grup lain (tetapi izinkan jika di chat Diri Sendiri)
     if (context.from_me && !isSelf) {
         if (!context.is_group && msg?.to && NIGHT_SUPPORT_FORWARD_ENABLED && !wasRecentSystemOutbound(msg.to, msg.body || '')) {
-            notifyHumanReplyToNightSupport(msg).catch(() => {});
+            notifyHumanReplyToNightSupport(msg).catch((err) => {
+                console.warn('Gagal meneruskan balasan admin ke AI CS:', err.message);
+            });
         }
         logGatewayEvent('skipped', {
             ...context,
@@ -1391,7 +1395,7 @@ async function handleInboundCandidate(sourceEvent, msg) {
                 markMessageAsProcessed(context.message_id, sourceEvent);
             }
         } else {
-            // Jalur 2: Pesan teks biasa -> Teruskan ke AI Mode Jaga Malam (21:00 - 08:00 WIB)
+            // Jalur 2: Pesan teks biasa -> Laravel menentukan mode dan waktu balasan AI CS
             const result = await maybeForwardNightSupportMessage(msg, sourceEvent, context);
             if (result?.forwarded || result?.canRetry === false) {
                 markMessageAsProcessed(context.message_id, sourceEvent);

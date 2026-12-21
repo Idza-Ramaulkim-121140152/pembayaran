@@ -72,7 +72,7 @@ return [
     ],
 
     'wa_night_support_webhook' => [
-        'secret' => env('WA_NIGHT_SUPPORT_WEBHOOK_SECRET', env('WA_PAYMENT_WEBHOOK_SECRET')),
+        'secret' => env('WA_NIGHT_SUPPORT_WEBHOOK_SECRET') ?: env('WA_PAYMENT_WEBHOOK_SECRET'),
     ],
 
     'ipaymu' => [

@@ -22,6 +22,7 @@ class WhatsAppNightSupportAndNocAdvisorTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        SiteSetting::set(WhatsAppNightSupportService::SETTING_MODE, 'night_only');
         Cache::flush();
         Http::preventStrayRequests();
     }

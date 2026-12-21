@@ -261,6 +261,72 @@ class AiOperationsSuiteTest extends TestCase
         $this->assertStringContainsString('ODP-CNS-05', $res['message']);
     }
 
+    public function test_delayed_mode_migration_updates_existing_settings_and_preserves_off(): void
+    {
+        $migration = require database_path('migrations/2026_12_21_000000_set_wa_ai_cs_delayed_defaults.php');
+        $service = app(WhatsAppNightSupportService::class);
+        $service->updateConfig(['mode' => 'night_only', 'fallback_delay_minutes' => 5]);
+        $migration->up();
+        $this->assertSame('delayed_fallback', $service->getConfig()['mode']);
+        $this->assertSame(10, $service->getConfig()['fallback_delay_minutes']);
+        $migration->down();
+        $this->assertSame('night_only', $service->getConfig()['mode']);
+        $this->assertSame(5, $service->getConfig()['fallback_delay_minutes']);
+        $service->updateConfig(['mode' => 'off']);
+        $migration->up();
+        $this->assertSame('off', $service->getConfig()['mode']);
+    }
+
+    public function test_default_waits_ten_minutes_across_midnight_and_groups_followups(): void
+    {
+        Http::preventStrayRequests();
+        SiteSetting::whereIn('key', [
+            WhatsAppNightSupportService::SETTING_MODE,
+            WhatsAppNightSupportService::SETTING_FALLBACK_DELAY_MINUTES,
+        ])->delete();
+        $service = app(WhatsAppNightSupportService::class);
+        $start = Carbon::parse('2026-12-20 23:55:00', 'Asia/Jakarta');
+        $payload = ['sender_phone' => '081211112222', 'message' => 'Halo'];
+        $first = $service->handleInboundMessage($payload, $start);
+        $this->assertSame('queued_for_delayed_ai', $first['status']);
+        $this->assertSame(10, $first['delay_minutes']);
+        $payload['message'] = 'Ada paket apa saja?';
+        $payload['message_id'] = 'followup-1';
+        $next = $service->handleInboundMessage($payload, $start->copy()->addMinutes(6));
+        $this->assertSame($first['pending_id'], $next['pending_id']);
+        $service->handleInboundMessage($payload, $start->copy()->addMinutes(6));
+        $this->assertDatabaseHas('wa_pending_ai_replies', ['message' => "Halo\nAda paket apa saja?"]);
+        $this->assertSame(0, $service->processDueDelayedReplies($start->copy()->addSeconds(599))['processed']);
+        Http::assertNothingSent();
+        $due = $start->copy()->addMinutes(10);
+        $this->assertSame(1, $service->processDueDelayedReplies($due)['replied_by_ai']);
+        $this->assertSame(0, $service->processDueDelayedReplies($due)['processed']);
+        Http::assertSentCount(1);
+        $payload['message_id'] = 'followup-2';
+        $this->assertSame('queued_for_delayed_ai', $service->handleInboundMessage($payload, $due)['status']);
+    }
+
+    public function test_admin_reply_by_lid_cancels_only_current_wait_and_off_stops_sending(): void
+    {
+        SiteSetting::set(WhatsAppNightSupportService::SETTING_MODE, 'delayed_fallback');
+        $service = app(WhatsAppNightSupportService::class);
+        $start = Carbon::parse('2026-12-20 14:00:00', 'Asia/Jakarta');
+        $payload = ['sender_phone' => '081212345678', 'sender_lid' => '123456789', 'message' => 'Halo'];
+        $first = $service->handleInboundMessage($payload, $start);
+        $this->assertSame(10, $first['delay_minutes']);
+        config(['services.wa_night_support_webhook.secret' => 'test-secret']);
+        $this->postJson('/api/whatsapp/webhooks/night-support', [
+            'event' => 'human_reply', 'sender_phone' => '0123456789', 'sender_lid' => '123456789',
+        ], ['X-Webhook-Secret' => 'test-secret'])->assertOk();
+        $this->assertDatabaseHas('wa_pending_ai_replies', ['id' => $first['pending_id'], 'status' => 'cancelled_by_human']);
+        $next = $service->handleInboundMessage($payload, $start->copy()->addMinutes(5));
+        $this->assertSame('queued_for_delayed_ai', $next['status']);
+        $this->assertSame(0, $service->processDueDelayedReplies($start->copy()->addMinutes(10))['processed']);
+        $service->updateConfig(['mode' => 'off']);
+        $this->assertSame(0, $service->processDueDelayedReplies($start->copy()->addMinutes(15))['replied_by_ai']);
+        Http::assertNothingSent();
+    }
+
     public function test_delayed_fallback_replies_after_5_minutes_if_human_silent_and_cancels_if_human_replies(): void
     {
         SiteSetting::set(WhatsAppNightSupportService::SETTING_MODE, 'delayed_fallback');
