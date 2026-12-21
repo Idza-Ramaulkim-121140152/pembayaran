@@ -1,6 +1,11 @@
 <?php
 
 return [
+    'noc_interface' => env('NOC_WAN_INTERFACE', ''),
+    'noc_ping_ip' => env('NOC_PING_IP', ''),
+    'noc_rx_mbps' => env('NOC_WAN_DOWNLOAD_MBPS'),
+    'noc_tx_mbps' => env('NOC_WAN_UPLOAD_MBPS'),
+
 
     /*
     |--------------------------------------------------------------------------

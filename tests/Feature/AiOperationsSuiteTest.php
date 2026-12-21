@@ -6,7 +6,6 @@ use App\Models\Customer;
 use App\Models\SiteSetting;
 use App\Models\User;
 use App\Services\GenieAcsService;
-use App\Services\InternalAlertService;
 use App\Services\MikroTikService;
 use App\Services\ProactiveNocMonitorService;
 use App\Services\WhatsAppNightSupportService;
@@ -247,9 +246,8 @@ class AiOperationsSuiteTest extends TestCase
         ]);
         $this->app->instance(GenieAcsService::class, $genieMock);
 
-        $alertMock = Mockery::mock(InternalAlertService::class);
-        $alertMock->shouldReceive('sendToRecipients')->once()->andReturn([]);
-        $this->app->instance(InternalAlertService::class, $alertMock);
+        config(['services.noc_owner_whatsapp' => '08111222333']);
+        $this->mock(MikroTikService::class)->shouldReceive('getActivePPPoEConnections')->andReturn([]);
 
         $nocService = app(ProactiveNocMonitorService::class);
         $res = $nocService->scanAndAlert(true, true);

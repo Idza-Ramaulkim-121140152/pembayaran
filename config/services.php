@@ -67,6 +67,8 @@ return [
         'secret' => env('WA_GATEWAY_SECRET'),
     ],
 
+    'noc_owner_whatsapp' => env('NOC_OWNER_WHATSAPP'),
+
     'wa_payment_webhook' => [
         'secret' => env('WA_PAYMENT_WEBHOOK_SECRET'),
     ],

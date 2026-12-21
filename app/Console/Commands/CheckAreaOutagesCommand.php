@@ -9,7 +9,7 @@ class CheckAreaOutagesCommand extends Command
 {
     protected $signature = 'network:check-area-outages {--force : Abaikan jeda cooldown saat scan}';
 
-    protected $description = 'Scan pelanggan PPPoE per area/dusun untuk mendeteksi gangguan massal (>=50% offline) dan kirim notifikasi ke grup WhatsApp.';
+    protected $description = 'Scan pelanggan PPPoE per area/dusun untuk mendeteksi gangguan massal (>=50% offline) dan kirim notifikasi hanya ke pemilik.';
 
     public function handle(): int
     {
@@ -33,7 +33,7 @@ class CheckAreaOutagesCommand extends Command
             $this->info(sprintf(
                 'Scan selesai: Total area: %d, Area mengalami gangguan: %d, Alert terkirim: %d',
                 $result['total_areas'] ?? 0,
-                $result['outages_detected'] ?? 0,
+                $result['outage_areas_count'] ?? 0,
                 $result['alerts_sent'] ?? 0
             ));
 

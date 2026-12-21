@@ -243,6 +243,25 @@ php artisan finance:snapshot-backfill --days=90
 - Periksa `php artisan schedule:list` dan log cron. Perintah `wa:process-delayed-ai` perlu berjalan setiap menit. Pemeriksaan pertama setelah tenggat memproses maksimal 30 percakapan per putaran. Waktu pengiriman juga bergantung pada antrean, pemrosesan AI, dan gateway.
 - Uji dari nomor pelanggan khusus pengujian. Kirim dua pesan teks dalam 10 menit tanpa balasan admin dan pastikan hanya satu balasan AI diterima. Ulangi dengan balasan admin sebelum tenggat dan periksa status `cancelled_by_human` di `wa_pending_ai_replies`. Tombol uji kirim langsung melewati antrean.
 
+#### Prioritas lapangan
+
+Menu **Monitoring → Prioritas Lapangan** tersedia di `/monitoring?tab=prioritas` untuk pengguna dengan izin `monitoring.view` dan `complaint.view`. Owner, admin, dan teknisi yang dikenali Copilot dapat meminta ringkasan WhatsApp melalui `/ai prioritas`. Fitur ini tidak mengirim pemberitahuan ke pelanggan atau mengubah perangkat.
+
+1. Sertakan `resources/lampung-selatan.csv` dalam deployment dan bangun ulang frontend. Gunakan cache yang sama untuk proses web dan scheduler. Pastikan `FEATURE_INCIDENT_ENGINE_V1` aktif untuk pencatatan ODP.
+2. Jalankan `php artisan schedule:list` untuk memeriksa `incident:run-odp-engine`, `noc:weather` dan `noc:field-brief`. Data ODP yang lebih lama dari 15 menit ditandai. Bila daftar sesi PPPoE kosong, periksa MikroTik dan uplink segera. Deteksi otomatis ODP dan area melewati siklus kosong, termasuk jika memang terjadi pemadaman total.
+3. Untuk mengisi prakiraan awal, jalankan `php artisan noc:weather`. Scheduler memeriksa hingga 10 desa per 5 menit. Prakiraan berhasil diambil ulang setelah 3 jam. Jika BMKG tidak tersedia, data sebelumnya disimpan maksimal 12 jam dan hanya slot mendatang ditampilkan.
+4. Periksa jumlah titik yang belum cocok. Titik pelanggan dan ODP berkoordinat dicocokkan melalui nama desa dan kecamatan pada master wilayah. Sumber kode adalah [Wilayah.id](https://wilayah.id/) untuk Lampung Selatan (18.01), format berkas `kode|kecamatan|desa`. Prakiraan menggunakan [data BMKG](https://www.bmkg.go.id/data/prakiraan-cuaca). Koordinat pelanggan tetap di server.
+5. Setiap 15 menit `noc:field-brief` memeriksa kebutuhan saran AI. Jika ada prioritas atau pelanggaran SLA dan pengukuran masih valid, OpenRouter menerima statistik agregat tanpa nama atau isi aduan. Pembuatan saran dibatasi satu kali per jam, termasuk percobaan yang gagal. Saran hanya ditampilkan selama statistik sesuai, maksimal 2 jam. Tanpa AI, daftar pemeriksaan berbasis aturan tetap tersedia.
+
+#### WhatsApp peringatan dini khusus pemilik
+
+1. Isi `NOC_OWNER_WHATSAPP` di lingkungan server dengan **satu** nomor ponsel Indonesia menggunakan awalan `08`, `628` atau `+628` tanpa spasi. Jika kosong atau tidak valid, pengiriman peringatan NOC dan gangguan area dihentikan. Daftar direksi, nomor perusahaan, grup lama, dan teknisi tidak dijadikan penerima pengganti. Pengaturan grup di menu WhatsApp hanya untuk uji kirim manual.
+2. Muat ulang konfigurasi Laravel sesuai proses deployment dan pastikan gateway terhubung. Jalankan `php artisan noc:proactive-monitor --dry-run` dari terminal privat untuk memeriksa sumber data dan pratinjau pesan. Perintah ini tidak mengirim WA, tidak menyimpan sampel NOC, dan tidak mengaktifkan jeda kirim.
+3. Periksa scheduler. `noc:proactive-monitor` berjalan tiap lima menit. Gunakan cache persisten antarproses. Sesi pelanggan yang dinonaktifkan atau diisolir tidak disertakan. Pengukuran trafik menjumlahkan perubahan byte dua arah dari sesi yang bisa dibandingkan, dengan cadangan statistik interface dinamis PPPoE. Nilai Mbps ini hanya mewakili sesi yang terukur.
+4. Dua pelanggan terindikasi offline pada satu ODP atau area memicu pemeriksaan bersama. Sesi PPPoE aktif mengalahkan status GenieACS yang terlambat. Ketika semua sesi tiba-tiba hilang, sistem meminta verifikasi sumber. Sinyal RX ≤ −27,5 dBm atau penurunan ≥ 3 dB hingga ≤ −24 dBm dari minimal tiga pembacaan berbeda memicu peringatan optik. Riwayat dibatasi 24 sampel dalam 24 jam. Dugaan perlu dikonfirmasi oleh admin.
+5. Jeda untuk kombinasi temuan NOC yang sama adalah tiga jam sejak gateway mengonfirmasi pengiriman. Peringatan area massal lama mengikuti ambang dan jeda tersendiri. Tanpa pengukuran sebelumnya, terputusnya sesi dan tren optik belum dapat dihitung.
+6. Jika diperlukan, atur `NOC_WAN_INTERFACE`, `NOC_WAN_DOWNLOAD_MBPS`, `NOC_WAN_UPLOAD_MBPS`, dan `NOC_PING_IP` untuk jalur utama. Pengukuran ping mengikuti rute aktif MikroTik. Dua pemindaian bermasalah memicu peringatan untuk pemakaian ≥ 90%, kehilangan paket ≥ 20% atau rata-rata waktu respons ≥ 100 ms. Interface yang tidak aktif segera memicu peringatan. Tanpa konfigurasi ini pemantauan pelanggan tetap berjalan.
+
 ### 9. Monitoring & Logging
 
 #### Log Rotation

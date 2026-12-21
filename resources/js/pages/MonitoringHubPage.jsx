@@ -1,12 +1,21 @@
 import { Suspense, lazy, useEffect, useMemo } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Activity, MapPin, Wifi } from 'lucide-react';
+import { Activity, MapPin, Wifi, ClipboardList } from 'lucide-react';
 
 const Monitoring = lazy(() => import('./Monitoring'));
 const MonitoringMaps = lazy(() => import('./MonitoringMaps'));
 const MonitoringGenieAcsPage = lazy(() => import('./MonitoringGenieAcsPage'));
 
+const FieldBrief = lazy(() => import('./FieldBrief'));
+
 const TABS = [
+    {
+        id: 'prioritas',
+        label: 'Prioritas Lapangan',
+        description: 'Gangguan, keluhan & prakiraan BMKG',
+        icon: ClipboardList,
+        permissionKey: 'monitoring.view',
+    },
     {
         id: 'mikrotik',
         label: 'MikroTik & PPPoE',
@@ -50,8 +59,8 @@ export default function MonitoringHubPage({ defaultTab = 'mikrotik' }) {
         if (availableTabs.some((t) => t.id === requestedTab)) {
             return requestedTab;
         }
-        return availableTabs[0]?.id || 'mikrotik';
-    }, [availableTabs, requestedTab]);
+        return defaultTab;
+    }, [availableTabs, requestedTab, defaultTab]);
 
     useEffect(() => {
         if (location.pathname === '/monitoring' && searchParams.get('tab') !== activeTab) {
@@ -101,6 +110,7 @@ export default function MonitoringHubPage({ defaultTab = 'mikrotik' }) {
             </div>
 
             <Suspense fallback={<TabFallback />}>
+                {activeTab === 'prioritas' && <FieldBrief />}
                 {activeTab === 'mikrotik' && <Monitoring />}
                 {activeTab === 'maps' && <MonitoringMaps />}
                 {activeTab === 'genieacs' && <MonitoringGenieAcsPage />}

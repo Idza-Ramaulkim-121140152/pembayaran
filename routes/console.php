@@ -8,6 +8,18 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
+Artisan::command('noc:weather', function (\App\Services\FieldWeatherService $weather) {
+    $this->info('Desa yang diperiksa: '.$weather->refresh());
+})->purpose('Perbarui prakiraan BMKG untuk titik Monitoring Maps');
+
+Artisan::command('noc:field-brief', function (\App\Services\FieldBriefService $brief, \App\Services\OpenRouterService $ai) {
+    $brief->prepareAdvice($ai);
+})->purpose('Siapkan rekomendasi internal dari statistik ODP dan SLA');
+
+Schedule::command('noc:field-brief')->everyFifteenMinutes()->withoutOverlapping(10)->runInBackground();
+
+Schedule::command('noc:weather')->everyFiveMinutes()->withoutOverlapping(10)->runInBackground();
+
 Schedule::command('finance:snapshot-balance')
     ->dailyAt('23:59')
     ->timezone('Asia/Jakarta')
@@ -90,9 +102,10 @@ Schedule::command('qris:reconcile-settlements')
     ->withoutOverlapping();
 
 Schedule::command('noc:proactive-monitor')
-    ->everyThirtyMinutes()
+    ->everyFiveMinutes()
     ->timezone('Asia/Jakarta')
-    ->withoutOverlapping();
+    ->withoutOverlapping(15)
+    ->runInBackground();
 
 Schedule::command('wa:process-delayed-ai')
     ->everyMinute()

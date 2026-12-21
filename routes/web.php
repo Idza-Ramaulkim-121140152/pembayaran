@@ -1033,6 +1033,8 @@ Route::middleware(['auth', 'track.user.activity'])->group(function () {
 
     // Remote ONT Web Gateway (MikroTik PPPoE & In-App Reverse Proxy) - requires monitoring.view permission
     Route::middleware('permission:monitoring.view')->group(function () {
+        Route::get('/api/monitoring/field-brief', fn (\App\Services\FieldBriefService $service) =>
+            response()->json($service->summary()))->middleware('permission:complaint.view')->name('monitoring.field-brief');
         Route::get('/api/remote-ont/list', [OntProxyController::class, 'apiList'])->name('remote-ont.api.list');
         Route::post('/api/remote-ont/check-ping', [OntProxyController::class, 'checkPing'])->name('remote-ont.api.check-ping');
         Route::any('/ont-gateway/{ip}/{path?}', [OntProxyController::class, 'proxy'])

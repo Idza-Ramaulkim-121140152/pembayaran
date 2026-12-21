@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\HttpTrust;
 use App\Models\AiUsageLog;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -241,6 +242,7 @@ class OpenRouterService
 
             try {
                 $response = Http::timeout($timeout)
+                    ->withOptions(HttpTrust::options())
                     ->withHeaders([
                         'Authorization' => 'Bearer ' . $apiKey,
                         'HTTP-Referer' => config('app.url', 'https://rumahkitanet.my.id'),

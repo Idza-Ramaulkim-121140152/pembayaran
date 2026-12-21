@@ -195,6 +195,7 @@ class AreaOutageMonitorService
             'threshold_percent' => $threshold > 0 ? $threshold : self::DEFAULT_THRESHOLD,
             'min_customers' => $minCust > 0 ? $minCust : self::DEFAULT_MIN_CUSTOMERS,
             'cooldown_minutes' => $cooldown > 0 ? $cooldown : self::DEFAULT_COOLDOWN,
+            'owner_configured' => app(NocOwnerChannel::class)->number() !== null,
             'target_group_id' => $groupId,
             'target_group_name' => $groupName,
         ];
@@ -301,6 +302,15 @@ class AreaOutageMonitorService
             ];
         }
 
+        if (!$activeMap) {
+            return [
+                'status' => 'error',
+                'message' => 'Tidak ada sesi PPPoE terukur. Periksa koneksi MikroTik dan uplink sebelum menyimpulkan gangguan.',
+                'areas' => [],
+                'incidents' => [],
+            ];
+        }
+
         // 3. Ambil seluruh pelanggan aktif (bukan isolir dari DB) yang memiliki pppoe_username
         $customers = Customer::query()
             ->where('is_active', true)
@@ -364,7 +374,8 @@ class AreaOutageMonitorService
         $thresholdPercent = $settings['threshold_percent'];
         $minCustomers = $settings['min_customers'];
         $cooldownMinutes = $settings['cooldown_minutes'];
-        $targetGroupId = $settings['target_group_id'];
+        $channel = app(NocOwnerChannel::class);
+        $sent = 0;
 
         $alertedIncidents = [];
         $outageAreas = [];
@@ -410,7 +421,7 @@ class AreaOutageMonitorService
                         'inactive_customers_data' => $data['inactive_customers'],
                         'ai_diagnostic' => $diagnostic,
                         'status' => 'detected',
-                        'target_group_id' => $targetGroupId,
+                        'target_group_id' => null,
                         'alerted_at' => $now,
                     ]);
 
@@ -418,13 +429,11 @@ class AreaOutageMonitorService
                     $actionUrl = $incident->action_url;
                     $message = $this->buildWhatsAppAlertMessage($code, $total, $activeCount, $inactiveCount, $inactivePercent, $now, $actionUrl, $diagnostic);
 
-                    // Kirim ke grup WhatsApp jika target grup telah disetel
-                    if ($targetGroupId) {
-                        $this->sendToWhatsAppGroup($targetGroupId, $message, $incident);
+                    if ($channel->send($message)) {
+                        $sent++;
+                        $incident->alert_message_sent = $message;
+                        $incident->save();
                     }
-
-                    $incident->alert_message_sent = $message;
-                    $incident->save();
 
                     $alertedIncidents[] = $incident;
                 }
@@ -438,6 +447,7 @@ class AreaOutageMonitorService
             'total_areas' => count($areas),
             'outage_areas_count' => count($outageAreas),
             'new_incidents_created' => count($alertedIncidents),
+            'alerts_sent' => $sent,
             'incidents' => $alertedIncidents,
             'areas' => array_values($areas),
         ];
@@ -606,7 +616,7 @@ class AreaOutageMonitorService
         string $actionUrl,
         ?array $diagnostic = null
     ): string {
-        $formattedTime = $time->translatedFormat('d M Y, H:i') . ' WIB';
+        $formattedTime = $time->copy()->timezone('Asia/Jakarta')->translatedFormat('d M Y, H:i') . ' WIB';
 
         $msg = "⚠️ *PERINGATAN GANGGUAN AREA MASSAL* ⚠️\n\n"
             . "Ditemukan indikasi gangguan koneksi pada area pelanggan:\n"
@@ -637,45 +647,6 @@ class AreaOutageMonitorService
             . "👉 {$actionUrl}";
 
         return $msg;
-    }
-
-    /**
-     * Kirim pesan ke grup WhatsApp via gateway.
-     */
-    private function sendToWhatsAppGroup(string $groupId, string $message, AreaOutageIncident $incident): bool
-    {
-        try {
-            $response = app(WhatsAppGatewayService::class)->send($groupId, $message, null, 30);
-
-            $json = $response->json();
-            $success = $json['success'] ?? false;
-
-            NotificationLog::create([
-                'customer_id' => null,
-                'phone' => $groupId,
-                'message' => $message,
-                'notice_id' => null,
-                'status' => $success ? 'sent' : 'failed',
-                'error' => $success ? null : ($json['error'] ?? 'Gagal kirim ke grup WA'),
-                'sent_at' => now(),
-            ]);
-
-            return $success;
-        } catch (\Throwable $e) {
-            Log::error("AreaOutageMonitorService: Gagal kirim WA ke grup {$groupId}: " . $e->getMessage());
-
-            NotificationLog::create([
-                'customer_id' => null,
-                'phone' => $groupId,
-                'message' => $message,
-                'notice_id' => null,
-                'status' => 'failed',
-                'error' => 'Gateway timeout/error: ' . $e->getMessage(),
-                'sent_at' => now(),
-            ]);
-
-            return false;
-        }
     }
 
     /**

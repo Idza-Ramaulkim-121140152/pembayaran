@@ -4,183 +4,168 @@ namespace App\Services;
 
 use App\Models\Customer;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Log;
 
 class ProactiveNocMonitorService
 {
     public const CRITICAL_RX_THRESHOLD = -27.5;
 
     public function __construct(
-        protected GenieAcsService $genieAcsService,
-        protected ExecutiveDailyReportService $executiveReportService,
-        protected InternalAlertService $internalAlertService
+        private NocCustomerSignals $signals,
+        private NocUplinkService $uplink,
+        private NocOwnerChannel $channel,
     ) {}
 
-    /**
-     * Pindai perangkat GenieACS untuk mendeteksi redaman kritis & klaster gangguan ODP/wilayah secara proaktif.
-     */
     public function scanAndAlert(bool $sendWa = true, bool $ignoreCooldown = false): array
     {
-        $devices = [];
-        try {
-            $devices = $this->genieAcsService->getAllDevicesSummary();
-        } catch (\Throwable $e) {
-            Log::warning('ProactiveNocMonitor GenieACS error: ' . $e->getMessage());
-            return [
-                'status' => 'genieacs_unavailable',
-                'error' => $e->getMessage(),
-                'alerts_sent' => 0,
-            ];
+        $owner = $this->channel->number();
+        $data = $this->signals->read($sendWa);
+        $wan = $this->uplink->sample($sendWa);
+        $groups = $data['groups'];
+        unset($data['groups']);
+        $alerts = [];
+        $clusters = 0;
+        $shared = [];
+        foreach ($groups as $group) {
+            $port = $group['point']->odpBox?->pon_port_id;
+            if ($port && count($group['offline']) >= 2) {
+                $shared[$port] = ($shared[$port] ?? 0) + 1;
+            }
         }
 
-        if (!is_array($devices) || empty($devices)) {
-            return [
-                'status' => 'no_devices',
-                'scanned' => 0,
-                'alerts_sent' => 0,
+        if (!$data['pppoe_available'] && !$data['acs_available']) {
+            $alerts[] = [
+                'key' => 'missing-sources',
+                'body' => "*Data jaringan tidak tersedia · pusat monitoring*\nTidak ada sesi PPPoE dan data ONT yang cocok. "
+                    ."Dugaan: pembacaan MikroTik atau GenieACS gagal, atau koneksi pusat terputus.\n"
+                    .'Periksa daya, akses router dan status GenieACS. Dampak pelanggan belum terverifikasi.',
+            ];
+        } elseif (!$data['pppoe_available'] && ($data['pppoe_lost'] || Cache::has('field:pppoe_warning'))) {
+            $alerts[] = [
+                'key' => 'missing-pppoe',
+                'body' => "*MikroTik utama · PPPoE kosong*\n".Cache::get('field:pppoe_warning', 'Semua sesi yang sebelumnya terukur menghilang. Periksa daya, akses MikroTik dan uplink.')
+                    ."\nDugaan: akses router gagal atau sesi terputus. Bandingkan dengan status OLT.",
             ];
         }
-
-        $pppoeList = collect($devices)
-            ->pluck('pppoe_username')
-            ->filter()
-            ->unique()
-            ->values()
-            ->all();
-
-        $customersByPppoe = Customer::query()
-            ->whereIn('pppoe_username', $pppoeList)
-            ->get(['id', 'name', 'pppoe_username', 'area_code', 'odp', 'is_service_isolated'])
-            ->keyBy(fn ($c) => strtolower((string) $c->pppoe_username));
-
-        $criticalRxItems = [];
-        $offlineByGroup = [];
-
-        foreach ($devices as $dev) {
-            $pppoe = strtolower(trim((string) ($dev['pppoe_username'] ?? '')));
-            $customer = $pppoe !== '' ? $customersByPppoe->get($pppoe) : null;
-            if ($customer && $customer->is_service_isolated) {
+        if ($wan['alert']) {
+            $alerts[] = $wan['alert'];
+        }
+        foreach ($groups as $key => $group) {
+            $count = count($group['offline']);
+            $isCluster = $count >= 2;
+            $clusters += (int) $isCluster;
+            if (!$isCluster && !$group['weak'] && !$group['trends']) {
                 continue;
             }
-
-            $groupName = trim((string) ($customer?->odp ?: ($customer?->area_code ?: 'Umum')));
-            $rx = is_numeric($dev['rx_power'] ?? null) ? (float) $dev['rx_power'] : null;
-            $online = (bool) ($dev['online'] ?? false);
-
-            if ($rx !== null && $rx <= self::CRITICAL_RX_THRESHOLD) {
-                $criticalRxItems[] = [
-                    'customer_id' => $customer?->id,
-                    'name' => $customer?->name ?: ($dev['pppoe_username'] ?? $dev['device_id'] ?? 'Unknown'),
-                    'pppoe' => $dev['pppoe_username'] ?? '-',
-                    'group' => $groupName,
-                    'rx_power' => $rx,
-                ];
-            }
-
-            if (!$online) {
-                $offlineByGroup[$groupName][] = [
-                    'customer_id' => $customer?->id,
-                    'name' => $customer?->name ?: ($dev['pppoe_username'] ?? $dev['device_id'] ?? 'Unknown'),
-                    'pppoe' => $dev['pppoe_username'] ?? '-',
-                ];
-            }
-        }
-
-        $clusterAnomalies = collect($offlineByGroup)
-            ->filter(fn ($items, $group) => $group !== 'Umum' && count($items) >= 2)
-            ->map(fn ($items, $group) => [
-                'group' => $group,
-                'offline_count' => count($items),
-                'samples' => collect($items)->pluck('name')->take(5)->all(),
-            ])
-            ->values()
-            ->all();
-
-        if (empty($criticalRxItems) && empty($clusterAnomalies)) {
-            return [
-                'status' => 'healthy',
-                'scanned' => count($devices),
-                'critical_rx_count' => 0,
-                'cluster_anomalies_count' => 0,
-                'alerts_sent' => 0,
-            ];
-        }
-
-        $fingerprint = md5(json_encode([
-            'rx' => collect($criticalRxItems)->pluck('pppoe')->sort()->values()->all(),
-            'clusters' => collect($clusterAnomalies)->pluck('group')->sort()->values()->all(),
-        ]));
-
-        if (!$ignoreCooldown && !Cache::add("noc_proactive_alert_{$fingerprint}", true, now()->addHours(6))) {
-            return [
-                'status' => 'cooldown_active',
-                'scanned' => count($devices),
-                'critical_rx_count' => count($criticalRxItems),
-                'cluster_anomalies_count' => count($clusterAnomalies),
-                'alerts_sent' => 0,
-            ];
-        }
-
-        $message = $this->composeAlertMessage($criticalRxItems, $clusterAnomalies);
-        $alertsSent = 0;
-
-        if ($sendWa) {
-            $recipients = $this->executiveReportService->getRecipients();
-            if (!empty($recipients)) {
-                $this->internalAlertService->sendToRecipients($recipients, $message, 'noc_proactive_ai');
-                $alertsSent = count($recipients);
-            }
-        }
-
-        return [
-            'status' => 'alert_generated',
-            'scanned' => count($devices),
-            'critical_rx_count' => count($criticalRxItems),
-            'cluster_anomalies_count' => count($clusterAnomalies),
-            'alerts_sent' => $alertsSent,
-            'message' => $message,
-        ];
-    }
-
-    protected function composeAlertMessage(array $criticalRxItems, array $clusterAnomalies): string
-    {
-        try {
-            $openRouter = app(OpenRouterService::class);
-            if ($openRouter->isConfigured()) {
-                $prompt = "Anda adalah AI NOC Proaktif ISP Rumah Kita Net.\n"
-                    . "Buat peringatan WhatsApp singkat & actionable untuk Owner/Teknisi berdasarkan anomali berikut.\n"
-                    . "Kembalikan JSON: {\"message\":\"teks peringatan WA\"}\n"
-                    . "Data: " . json_encode([
-                        'critical_rx' => array_slice($criticalRxItems, 0, 10),
-                        'cluster_offline_odp' => $clusterAnomalies,
-                    ], JSON_UNESCAPED_UNICODE);
-
-                $res = $openRouter->chatJson($prompt, 'noc_proactive_alert', ['timeout' => 14, 'max_tokens' => 450]);
-                if ($res['ok'] && !empty($res['data']['message'])) {
-                    return trim((string) $res['data']['message']);
+            $point = $group['point'];
+            $port = $point->odpBox?->pon_port_id;
+            $samePon = $isCluster && $port && ($shared[$port] ?? 0) > 1;
+            $details = [];
+            if ($isCluster) {
+                $lost = count($group['lost']);
+                $details[] = "$count dari {$group['total']} titik terindikasi offline. Sesi PPPoE baru terputus: $lost.";
+                if (!$lost) {
+                    $details[] = 'ONT tidak melapor ke GenieACS. Konfirmasi sesi dan daya sebelum kunjungan.';
                 }
             }
-        } catch (\Throwable) {
-        }
-
-        $lines = ["🚨 *PERINGATAN DINI NOC PROAKTIF (AI)*\n"];
-        if (!empty($clusterAnomalies)) {
-            $lines[] = "📡 *Indikasi Gangguan Klaster ODP/Area:*";
-            foreach ($clusterAnomalies as $c) {
-                $lines[] = "• *{$c['group']}*: {$c['offline_count']} router offline (" . implode(', ', $c['samples']) . ")";
+            $identities = [];
+            foreach (array_merge($group['weak'], $group['trends']) as $item) {
+                $c = $item['customer'];
+                $identities[] = $c->id.(isset($item['drop']) ? '-trend' : '-critical');
+                $change = isset($item['drop']) ? "turun {$item['drop']} dB" : (($item['last'] ?? false) ? 'nilai terakhir' : 'kritis');
+                $details[] = "• {$c->name} · RX {$item['rx']} dBm ($change)";
             }
-            $lines[] = '';
-        }
-
-        if (!empty($criticalRxItems)) {
-            $lines[] = "📉 *Redaman Optik Kritis (<= " . self::CRITICAL_RX_THRESHOLD . " dBm):*";
-            foreach (array_slice($criticalRxItems, 0, 8) as $item) {
-                $lines[] = "• *{$item['name']}* ({$item['group']}): `{$item['rx_power']} dBm`";
+            if ($isCluster) {
+                foreach ($group['offline'] as $offline) {
+                    $identities[] = $offline->id.'-offline';
+                }
             }
+            sort($identities);
+            [$cause, $action] = match (true) {
+                $samePon => ['Beberapa ODP pada PON yang sama terdampak. Kemungkinan gangguan pada jalur bersama.',
+                    'Periksa alarm port OLT dan status ODP lain di PON ini. Bandingkan dengan PON sebelah.'],
+                $isCluster && !$group['weak'] && !$group['trends'] => ['Daya lingkungan, jalur distribusi atau pelaporan ONT terganggu.',
+                    'Bandingkan ODP tetangga, alarm LOS dan dying gasp serta ketersediaan daya di lokasi.'],
+                $isCluster => ['Sinyal optik lemah pada area terdampak. Periksa kemungkinan kendala distribusi.',
+                    'Bandingkan RX antar-ONT, alarm OLT dan kondisi splitter sebelum menentukan titik perbaikan.'],
+                default => ['Pelemahan sinyal optik pada sambungan pelanggan, konektor atau splitter.',
+                    'Bandingkan RX dengan ONT tetangga dan riwayat sebelumnya. Jadwalkan pemeriksaan jika penurunan berlanjut.'],
+            };
+            $reference = $isCluster ? $point : ($group['weak'][0]['customer'] ?? $group['trends'][0]['customer']);
+            $location = $this->location($reference, $group['label'], $isCluster);
+            $level = $samePon ? 'Jalur bersama' : ($isCluster ? 'Indikasi gangguan' : 'Peringatan optik');
+            $alerts[] = [
+                'key' => $key.'|'.$level.'|'.$count.'|'.implode(',', $identities),
+                'body' => "*$level* · $location\n".implode("\n", array_slice($details, 0, 8))
+                    .(count($details) > 8 ? "\n+".(count($details) - 8).' temuan lain' : '')
+                    ."\nDugaan: $cause\nRekomendasi: $action",
+                'priority' => $samePon ? 1 : ($isCluster ? 2 : 3),
+            ];
         }
 
-        $lines[] = "\n💡 *Saran:* Segera cek splitter ODP / patchcord pada titik di atas sebelum pelanggan melapor massal.";
+        $data += [
+            'cluster_anomalies_count' => $clusters, 'owner_configured' => $owner !== null,
+            'alerts_sent' => 0, 'wan_metrics' => $wan['metrics'], 'wan_warnings' => $wan['warnings'],
+            'wan_problems' => $wan['problems'],
+        ];
+        if (!$alerts) {
+            return $data + ['status' => $data['pppoe_available'] && $data['acs_available'] ? 'healthy' : 'partial_data'];
+        }
 
-        return implode("\n", $lines);
+        usort($alerts, fn ($a, $b) => ($a['priority'] ?? 0) <=> ($b['priority'] ?? 0));
+        $header = "*NOC · Peringatan internal pemilik*\n".now('Asia/Jakarta')->format('d/m/Y H:i')." WIB";
+        if ($data['traffic_mbps'] !== null) {
+            $header .= "\nTrafik gabungan dua arah: {$data['traffic_mbps']} Mbps dari {$data['traffic_sessions']} sesi terukur.";
+        }
+        $bodies = $keys = [];
+        foreach ($alerts as $alert) {
+            $key = 'noc:sent:'.hash('sha256', $owner.'|'.$alert['key']);
+            if ($sendWa && !$ignoreCooldown && Cache::has($key)) {
+                continue;
+            }
+            if ($bodies && mb_strlen(implode("\n\n", $bodies).$alert['body']) > 3400) {
+                break; // Unsent locations remain eligible on the next scan.
+            }
+            $bodies[] = $alert['body'];
+            $keys[] = $key;
+        }
+        if (!$bodies) {
+            return $data + ['status' => 'cooldown_active'];
+        }
+        $message = $header."\n\n".implode("\n\n", $bodies)."\n\n".url('/monitoring?tab=prioritas');
+        if (!$sendWa) {
+            return $data + ['status' => 'dry_run', 'message' => $message];
+        }
+        if (!$owner) {
+            return $data + ['status' => 'owner_not_configured'];
+        }
+        if (!$this->channel->send($message)) {
+            return $data + ['status' => 'send_failed'];
+        }
+        foreach ($keys as $key) {
+            Cache::put($key, true, now()->addHours(3));
+        }
+        $data['alerts_sent'] = 1;
+
+        return $data + ['status' => 'alert_generated', 'message' => $message];
+    }
+
+    private function location(Customer $customer, string $label, bool $cluster): string
+    {
+        $odp = $customer->odpBox;
+        $area = implode(', ', array_filter([
+            $odp?->desa?->name ?? $customer->desa?->name,
+            $odp?->kecamatan?->name ?? $customer->kecamatan?->name,
+        ]));
+        $path = implode(' / ', array_filter([$odp?->olt?->name, $odp?->ponPort?->name]));
+        $text = implode(' · ', array_filter([$label, $area, $path]));
+        $pin = !$cluster && (float) $customer->latitude && (float) $customer->longitude ? $customer : $odp;
+        if ($pin && (float) $pin->latitude && (float) $pin->longitude && abs($pin->latitude) <= 90 && abs($pin->longitude) <= 180) {
+            $kind = $pin === $customer ? 'Pelanggan' : 'ODP';
+            $text .= "\n$kind: https://maps.google.com/?q={$pin->latitude},{$pin->longitude}";
+        } else {
+            $text .= ' · GPS belum tersedia';
+        }
+
+        return $text;
     }
 }

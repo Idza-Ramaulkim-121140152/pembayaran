@@ -21,6 +21,11 @@ class RunOdpIncidentEngine extends Command
 
         $summary = $service->run();
 
+        if (isset($summary['warning'])) {
+            $this->warn($summary['warning']);
+            return self::SUCCESS;
+        }
+
         $this->info(sprintf(
             'ODP incident engine completed. Created: %d, Resolved: %d, Checked: %s',
             $summary['created'] ?? 0,

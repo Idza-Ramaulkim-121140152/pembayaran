@@ -661,7 +661,7 @@ function SendNotificationPage() {
                         className="w-full sm:w-auto flex items-center justify-center gap-2 px-3 py-2 text-sm bg-orange-50 text-orange-700 rounded-lg hover:bg-orange-100 border border-orange-200 transition font-medium"
                     >
                         <ShieldAlert size={16} />
-                        Peringatan Gangguan Area (Grup WA)
+                        Peringatan Gangguan Area (Pemilik)
                     </button>
                     <button
                         onClick={() => { setShowTestModal(true); setTestResult(null); }}
@@ -1382,7 +1382,7 @@ function SendNotificationPage() {
                                             Pengaturan Peringatan Gangguan Area
                                         </h3>
                                         <p className="text-xs text-gray-500">
-                                            Kirim peringatan otomatis ke grup WhatsApp teknisi jika koneksi area nonaktif &ge; 50%
+                                            Peringatan otomatis hanya untuk pemilik. {areaSettings.owner_configured ? 'Nomor pemilik sudah diatur.' : 'Pengiriman nonaktif. Isi NOC_OWNER_WHATSAPP pada server.'}
                                         </p>
                                     </div>
                                 </div>
@@ -1428,10 +1428,10 @@ function SendNotificationPage() {
                                             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                                                 <div>
                                                     <label className="text-xs font-bold text-gray-800 uppercase tracking-wider block">
-                                                        Grup WhatsApp Tujuan Peringatan
+                                                        Grup WhatsApp untuk uji manual
                                                     </label>
                                                     <p className="text-2xs text-gray-500">
-                                                        Bot WA harus sudah menjadi anggota di grup tujuan notifikasi
+                                                        Grup ini tidak menerima peringatan otomatis.
                                                     </p>
                                                 </div>
 
@@ -1595,7 +1595,7 @@ function SendNotificationPage() {
                                                         <div>
                                                             <div className="text-xs font-bold text-emerald-900 flex items-center gap-1.5">
                                                                 <CheckCircle2 size={14} className="text-emerald-600 flex-shrink-0" />
-                                                                Grup Tujuan Terpilih: {areaSettings.target_group_name || 'Grup WhatsApp'}
+                                                                Grup uji terpilih: {areaSettings.target_group_name || 'Grup WhatsApp'}
                                                             </div>
                                                             <div className="text-2xs font-mono text-emerald-700 break-all">
                                                                 ID: {areaSettings.target_group_id}
@@ -1639,7 +1639,7 @@ function SendNotificationPage() {
                                             ) : (
                                                 <div className="p-2.5 bg-amber-50/70 border border-dashed border-amber-300 rounded-xl flex items-center gap-2 text-xs text-amber-800">
                                                     <AlertCircle size={14} className="text-amber-600 flex-shrink-0" />
-                                                    <span>Belum ada grup yang dipilih. Notifikasi gangguan area tidak akan terkirim jika grup belum diatur.</span>
+                                                    <span>Pemilihan grup hanya untuk uji kirim manual.</span>
                                                 </div>
                                             )}
                                         </div>
@@ -1772,7 +1772,7 @@ function SendNotificationPage() {
                                                                 </div>
                                                                 <div className="p-2 bg-white rounded-lg border border-slate-100">
                                                                     <div className="text-slate-400 font-medium">Alert Dikirim</div>
-                                                                    <div className="text-base font-bold text-emerald-600">{areaScanResult.new_incidents_created || 0}</div>
+                                                                    <div className="text-base font-bold text-emerald-600">{areaScanResult.alerts_sent || 0}</div>
                                                                 </div>
                                                             </div>
 

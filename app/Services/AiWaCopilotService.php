@@ -92,6 +92,22 @@ class AiWaCopilotService
      */
     public function handleMessage(string $senderPhone, string $messageText, array $senderInfo, bool $sendWa = true): array
     {
+        if (preg_match('~^/?ai\s+(prioritas|lapangan|cuaca)\s*$~iu', trim($messageText))) {
+            if (!in_array($senderInfo['role'] ?? '', ['owner', User::ROLE_SUPERADMIN, User::ROLE_ADMIN, User::ROLE_TEKNISI], true)) {
+                return ['status' => 'forbidden', 'send_success' => false];
+            }
+            $brief = app(FieldBriefService::class);
+            $reply = $brief->text($brief->summary());
+
+            return [
+                'status' => 'copilot_replied',
+                'intent' => 'field_brief',
+                'role' => $senderInfo['role'],
+                'reply_text' => $reply,
+                'send_success' => $sendWa && $senderPhone !== '' && $this->sendReply($senderPhone, $reply),
+            ];
+        }
+
         $intent = $this->classifyIntent($messageText);
         $data = $this->executeToolForIntent($intent, $messageText);
         $reply = $this->formatReply($messageText, $intent, $data, $senderInfo['name'] ?? 'Tim');
@@ -247,13 +263,14 @@ class AiWaCopilotService
 
         $acsStats = ['total' => null, 'online' => null, 'offline' => null, 'critical_rx' => null];
         try {
-            $devices = $this->genieAcsService->getAllDevicesSummary();
-            if (is_array($devices)) {
-                $acsStats['total'] = count($devices);
-                $acsStats['online'] = collect($devices)->where('online', true)->count();
-                $acsStats['offline'] = collect($devices)->where('online', false)->count();
-                $acsStats['critical_rx'] = collect($devices)->filter(fn ($d) => is_numeric($d['rx_power'] ?? null) && (float) $d['rx_power'] <= -27.5)->count();
-            }
+            $summary = $this->genieAcsService->getAllDevicesSummary();
+            $devices = collect($summary['devices'] ?? $summary)
+                ->filter(fn ($d) => is_array($d) && ($d['has_genieacs'] ?? true));
+            $acsStats['total'] = $devices->count();
+            $acsStats['online'] = $devices->filter(fn ($d) => ($d['is_online'] ?? $d['online'] ?? null) === true)->count();
+            $acsStats['offline'] = $devices->filter(fn ($d) => ($d['is_online'] ?? $d['online'] ?? null) === false)->count();
+            $acsStats['critical_rx'] = $devices->filter(fn ($d) => is_numeric($d['rx_power'] ?? null)
+                && (float) $d['rx_power'] <= ProactiveNocMonitorService::CRITICAL_RX_THRESHOLD)->count();
         } catch (\Throwable) {
         }
 

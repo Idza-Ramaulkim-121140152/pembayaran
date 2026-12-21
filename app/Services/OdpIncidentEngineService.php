@@ -8,6 +8,7 @@ use App\Models\Odp;
 use App\Models\OdpHealthSnapshot;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 
 class OdpIncidentEngineService
 {
@@ -22,6 +23,13 @@ class OdpIncidentEngineService
     {
         $now = now();
         $activeUsernames = $this->activePppoeUsernames();
+        if (!$activeUsernames) {
+            $warning = 'Sesi PPPoE kosong atau MikroTik tidak terjangkau. Verifikasi router, daya dan uplink sebelum menyimpulkan gangguan massal.';
+            Cache::put('field:pppoe_warning', $warning, now()->addMinutes(16));
+
+            return ['created' => 0, 'resolved' => 0, 'checked_at' => $now->toIso8601String(), 'warning' => $warning];
+        }
+
         $customerByOdp = $this->customersGroupedByOdp();
 
         $created = 0;
@@ -97,6 +105,8 @@ class OdpIncidentEngineService
                 $resolved++;
             }
         }
+
+        Cache::forget('field:pppoe_warning');
 
         return [
             'created' => $created,
