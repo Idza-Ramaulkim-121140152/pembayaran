@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Services\WhatsAppNightSupportService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 
 class WhatsAppNightSupportController extends Controller
 {
@@ -36,10 +37,19 @@ class WhatsAppNightSupportController extends Controller
             'timestamp' => 'nullable',
         ]);
 
+        if (($validated['event'] ?? '') === 'health_check') {
+            $token = (string) ($validated['message_id'] ?? '');
+            abort_unless(preg_match('/^[a-f0-9]{32}$/', $token), 422);
+            Cache::put('wa_cs_probe_'.$token, true, 60);
+
+            return response()->json(['success' => true, 'data' => ['status' => 'healthy']]);
+        }
+
         if (($validated['event'] ?? '') === 'human_reply') {
             $this->nightSupportService->recordHumanReply(
                 (string) ($validated['sender_phone'] ?? ''),
-                $validated['sender_lid'] ?? null
+                $validated['sender_lid'] ?? null,
+                (int) ($validated['timestamp'] ?? 0)
             );
 
             return response()->json([
@@ -94,11 +104,13 @@ class WhatsAppNightSupportController extends Controller
         $webhookSecretConfigured = trim((string) config('services.wa_night_support_webhook.secret', '')) !== '';
         $openRouterConfigured = app(\App\Services\OpenRouterService::class)->isConfigured();
 
+        $forward = null;
         $waConnected = false;
         try {
             $res = app(\App\Services\WhatsAppGatewayService::class)->get('/status', [], 4);
             if ($res->successful()) {
                 $json = $res->json();
+                $forward = $json['cs_forward_enabled'] ?? null;
                 $waConnected = (bool) ($json['ready'] ?? $json['connected'] ?? false);
             }
         } catch (\Throwable) {
@@ -114,6 +126,8 @@ class WhatsAppNightSupportController extends Controller
                     'webhook_secret_configured' => $webhookSecretConfigured,
                     'openrouter_configured' => $openRouterConfigured,
                     'wa_gateway_connected' => $waConnected,
+                    'cs_forward_enabled' => $forward,
+                    'queue' => $this->nightSupportService->queueHealth(),
                 ],
                 'recent_logs' => $this->nightSupportService->getRecentLogs(12),
             ],

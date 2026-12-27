@@ -132,7 +132,8 @@ Schedule::command('noc:proactive-monitor')
 Schedule::command('wa:process-delayed-ai')
     ->everyMinute()
     ->timezone('Asia/Jakarta')
-    ->withoutOverlapping();
+    ->withoutOverlapping(10)
+    ->runInBackground();
 
 
 

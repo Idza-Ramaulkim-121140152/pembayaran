@@ -2136,6 +2136,17 @@ export default function PaymentVerificationPage() {
                                         </div>
                                     </div>
 
+                                    {aiCsData.config?.mode === 'delayed_fallback' && aiCsData.runtime?.queue && (
+                                        <div className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                                            <p><strong>Antrean WhatsApp</strong> · {aiCsData.runtime.queue.waiting} menunggu · {aiCsData.runtime.queue.overdue} terlambat lebih dari 2 menit</p>
+                                            <p>Pesan terakhir {aiCsData.runtime.queue.last_inbound_wib || 'belum tercatat'} · Pemeriksaan terakhir {aiCsData.runtime.queue.last_worker_wib || 'belum tercatat'} (WIB)</p>
+                                            <p>Model melalui {aiCsData.runtime.queue.provider} · {aiCsData.runtime.queue.configured ? 'Kunci tersedia' : 'Kunci belum tersedia, memakai pesan cadangan'}</p>
+                                            {aiCsData.runtime.queue.last_result && <p>Hasil terakhir · {aiCsData.runtime.queue.last_result}</p>}
+                                            {!aiCsData.runtime.queue.worker_recent && <p className="font-medium text-amber-800">Penjadwal belum terdeteksi dalam 3 menit terakhir. Periksa cron Laravel.</p>}
+                                            {aiCsData.runtime.cs_forward_enabled !== true && <p className="font-medium text-amber-800">Penerusan chat belum terkonfirmasi. Periksa konfigurasi dan versi gateway.</p>}
+                                        </div>
+                                    )}
+
                                     {!aiCsData.runtime?.webhook_secret_configured && (
                                         <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-800">
                                             Perhatian: <code>WA_PAYMENT_WEBHOOK_SECRET</code> / <code>WA_NIGHT_SUPPORT_WEBHOOK_SECRET</code> belum diisi di <code>.env</code>. Isi agar webhook WA Gateway dapat meneruskan pesan masuk ke AI.
@@ -2153,7 +2164,7 @@ export default function PaymentVerificationPage() {
                                                 }))}
                                                 className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-2 text-xs"
                                             >
-                                                <option value="delayed_fallback">24 Jam - Tunggu Admin {aiCsData.config?.fallback_delay_minutes ?? 10} Menit</option>
+                                                <option value="delayed_fallback">24 Jam - Tunggu Admin {aiCsData.config?.fallback_delay_minutes ?? 5} Menit</option>
                                                 <option value="standby_24h">CS Cadangan 24 Jam (Langsung balas jika admin belum balas)</option>
                                                 <option value="night_only">Mode Jaga Malam (Hanya di luar jam kerja)</option>
                                                 <option value="off">Nonaktif</option>
@@ -2230,7 +2241,7 @@ export default function PaymentVerificationPage() {
                                                 type="number"
                                                 min="1"
                                                 max="60"
-                                                value={aiCsData.config?.fallback_delay_minutes ?? 10}
+                                                value={aiCsData.config?.fallback_delay_minutes ?? 5}
                                                 onChange={(e) => setAiCsData((prev) => ({
                                                     ...prev,
                                                     config: { ...prev.config, fallback_delay_minutes: Number(e.target.value) },

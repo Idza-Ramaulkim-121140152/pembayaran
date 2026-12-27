@@ -74,6 +74,8 @@ return [
     ],
 
     'wa_night_support_webhook' => [
+        'provider' => env('WA_CS_AI_PROVIDER', 'openrouter'),
+        'model' => env('WA_CS_OPENAI_MODEL', 'gpt-4o-mini'),
         'secret' => env('WA_NIGHT_SUPPORT_WEBHOOK_SECRET') ?: env('WA_PAYMENT_WEBHOOK_SECRET'),
     ],
 

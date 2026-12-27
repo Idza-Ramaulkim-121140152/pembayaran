@@ -667,7 +667,9 @@ function getMessageId(msg) {
 }
 
 function buildMessageContext(msg, sourceEvent = null) {
-    const preview = String(msg?.body || '').substring(0, 80);
+    const body = String(msg?.body || '');
+    const preview = /^\s*(?:ganti|ubah)\s+(?:(?:password|sandi)\s+)?wifi\s+/i.test(body)
+        ? '[permintaan WiFi]' : body.substring(0, 80);
 
     return {
         source_event: sourceEvent,
@@ -1333,7 +1335,7 @@ async function postToNightSupportWebhook(payload, headers) {
             }
 
             const bodyText = await res.text();
-            if (res.ok) {
+            if (res.ok && JSON.parse(bodyText)?.success === true) {
                 return { ok: true, status: res.status, url: targetUrl, body: bodyText };
             }
 
@@ -1414,6 +1416,7 @@ async function notifyHumanReplyToNightSupport(msg) {
     if (!msg?.to || String(msg.to).includes('@g.us') || msg.to === 'status@broadcast') {
         return;
     }
+    if (!/@(lid|c\.us)$/.test(msg.to)) return;
     const targetPhone = normalizeInboundPhone(msg.to);
     if (!targetPhone) return;
 
@@ -1427,7 +1430,8 @@ async function notifyHumanReplyToNightSupport(msg) {
 
     await postToNightSupportWebhook({
         event: 'human_reply',
-        sender_phone: targetPhone,
+        sender_phone: String(msg.to).endsWith('@lid') ? null : targetPhone,
+        timestamp: msg.timestamp || Math.floor(Date.now() / 1000),
         sender_lid: String(msg.to).endsWith('@lid') ? String(msg.to).replace(/@lid$/, '') : null,
         message_id: getMessageId(msg) || `human-${Date.now()}`,
     }, headers);
@@ -1444,13 +1448,14 @@ async function maybeForwardNightSupportMessage(msg, sourceEvent = null, baseCont
         return { forwarded: false, canRetry: false };
     }
 
+    if (isSelfChatMessage(msg)) return { forwarded: false, canRetry: false };
     const textBody = String(msg.body || '').trim();
     if (!textBody) {
         return { forwarded: false, canRetry: false };
     }
 
     const senderDetails = await resolveSenderDetails(msg);
-    const senderPhone = senderDetails.phone || (senderDetails.lid ? `0${senderDetails.lid}` : normalizeInboundPhone(msg.from));
+    const senderPhone = senderDetails.phone || (senderDetails.lid ? null : normalizeInboundPhone(msg.from));
 
     const payload = {
         message_id: getMessageId(msg) || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -1624,7 +1629,24 @@ function resetRuntimeState() {
 // Status endpoint
 app.get('/status', async (req, res) => {
     const current = await getRealtimeStatus();
-    res.json(current);
+    res.json({ ...current, cs_forward_enabled: NIGHT_SUPPORT_FORWARD_ENABLED });
+});
+
+app.post('/cs-check', async (req, res) => {
+    if (!NIGHT_SUPPORT_FORWARD_ENABLED || !NIGHT_SUPPORT_WEBHOOK_SECRET) {
+        return res.json({ ok: false, reason: 'configuration' });
+    }
+    try {
+        const reply = await postToNightSupportWebhook({
+            event: 'health_check', message_id: req.body.message_id,
+        }, {
+            'Content-Type': 'application/json', Accept: 'application/json',
+            'X-Webhook-Secret': NIGHT_SUPPORT_WEBHOOK_SECRET,
+        });
+        res.json({ ok: JSON.parse(reply.body)?.data?.status === 'healthy' });
+    } catch {
+        res.json({ ok: false, reason: 'webhook' });
+    }
 });
 
 // QR Code endpoint
@@ -1824,6 +1846,10 @@ async function resolveChatId(phoneStr) {
 
     const rawStr = phoneStr.toString().trim();
 
+    if (/^\d+@lid$/.test(rawStr)) {
+        return { chatId: rawStr, formattedPhone: rawStr };
+    }
+
     // Jika sudah berbentuk WhatsApp Group ID (@g.us)
     if (rawStr.includes('@g.us')) {
         return { chatId: rawStr, formattedPhone: rawStr };
@@ -1922,8 +1948,11 @@ async function sendMediaMessageSafe(chatId, media, options = { sendSeen: false }
 }
 
 // Kirim pesan
-app.post('/send', async (req, res) => {
+app.post(['/send', '/send-lid'], async (req, res) => {
     const { phone, message } = req.body;
+    if (req.path === '/send-lid' && !/^\d+@lid$/.test(String(phone))) {
+        return res.status(400).json({ success: false, error: 'LID tidak valid.' });
+    }
 
     const current = await getRealtimeStatus();
 
@@ -2057,6 +2086,7 @@ app.post('/send-bulk', async (req, res) => {
             const { chatId, formattedPhone } = await resolveChatId(phone);
 
             // Kirim
+            rememberSystemOutbound(chatId, personalizedMessage);
             await sendTextMessageSafe(chatId, personalizedMessage, { sendSeen: false });
             
             console.log(`✅ Terkirim ke ${name} (${formattedPhone})`);

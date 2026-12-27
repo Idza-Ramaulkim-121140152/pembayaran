@@ -24,7 +24,9 @@ class AiOperationsSuiteTest extends TestCase
     {
         parent::setUp();
 
+        config(['services.openrouter.api_key' => '', 'services.wa_night_support_webhook.provider' => 'openrouter']);
         Http::fake([
+            '*/status' => Http::response(['ready' => true]),
             '*/send' => Http::response(['success' => true], 200),
         ]);
 
@@ -275,7 +277,7 @@ class AiOperationsSuiteTest extends TestCase
         $this->assertSame('off', $service->getConfig()['mode']);
     }
 
-    public function test_default_waits_ten_minutes_across_midnight_and_groups_followups(): void
+    public function test_default_waits_five_minutes_across_midnight_and_groups_followups(): void
     {
         Http::preventStrayRequests();
         SiteSetting::whereIn('key', [
@@ -287,19 +289,19 @@ class AiOperationsSuiteTest extends TestCase
         $payload = ['sender_phone' => '081211112222', 'message' => 'Halo'];
         $first = $service->handleInboundMessage($payload, $start);
         $this->assertSame('queued_for_delayed_ai', $first['status']);
-        $this->assertSame(10, $first['delay_minutes']);
+        $this->assertSame(5, $first['delay_minutes']);
         $payload['message'] = 'Ada paket apa saja?';
         $payload['message_id'] = 'followup-1';
-        $next = $service->handleInboundMessage($payload, $start->copy()->addMinutes(6));
+        $next = $service->handleInboundMessage($payload, $start->copy()->addMinutes(3));
         $this->assertSame($first['pending_id'], $next['pending_id']);
-        $service->handleInboundMessage($payload, $start->copy()->addMinutes(6));
+        $service->handleInboundMessage($payload, $start->copy()->addMinutes(3));
         $this->assertDatabaseHas('wa_pending_ai_replies', ['message' => "Halo\nAda paket apa saja?"]);
-        $this->assertSame(0, $service->processDueDelayedReplies($start->copy()->addSeconds(599))['processed']);
+        $this->assertSame(0, $service->processDueDelayedReplies($start->copy()->addSeconds(299))['processed']);
         Http::assertNothingSent();
-        $due = $start->copy()->addMinutes(10);
+        $due = $start->copy()->addMinutes(5);
         $this->assertSame(1, $service->processDueDelayedReplies($due)['replied_by_ai']);
         $this->assertSame(0, $service->processDueDelayedReplies($due)['processed']);
-        Http::assertSentCount(1);
+        Http::assertSentCount(2);
         $payload['message_id'] = 'followup-2';
         $this->assertSame('queued_for_delayed_ai', $service->handleInboundMessage($payload, $due)['status']);
     }
@@ -311,7 +313,7 @@ class AiOperationsSuiteTest extends TestCase
         $start = Carbon::parse('2026-12-20 14:00:00', 'Asia/Jakarta');
         $payload = ['sender_phone' => '081212345678', 'sender_lid' => '123456789', 'message' => 'Halo'];
         $first = $service->handleInboundMessage($payload, $start);
-        $this->assertSame(10, $first['delay_minutes']);
+        $this->assertSame(5, $first['delay_minutes']);
         config(['services.wa_night_support_webhook.secret' => 'test-secret']);
         $this->postJson('/api/whatsapp/webhooks/night-support', [
             'event' => 'human_reply', 'sender_phone' => '0123456789', 'sender_lid' => '123456789',
@@ -319,7 +321,7 @@ class AiOperationsSuiteTest extends TestCase
         $this->assertDatabaseHas('wa_pending_ai_replies', ['id' => $first['pending_id'], 'status' => 'cancelled_by_human']);
         $next = $service->handleInboundMessage($payload, $start->copy()->addMinutes(5));
         $this->assertSame('queued_for_delayed_ai', $next['status']);
-        $this->assertSame(0, $service->processDueDelayedReplies($start->copy()->addMinutes(10))['processed']);
+        $this->assertSame(0, $service->processDueDelayedReplies($start->copy()->addMinutes(9))['processed']);
         $service->updateConfig(['mode' => 'off']);
         $this->assertSame(0, $service->processDueDelayedReplies($start->copy()->addMinutes(15))['replied_by_ai']);
         Http::assertNothingSent();
