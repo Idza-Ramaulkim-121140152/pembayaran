@@ -154,7 +154,20 @@ export default function InternetPositifPage() {
             ) : (
                 <>
                     <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-                        {data.pilot?.phase === 'running' ? (
+                        {data.dns && data.dns.phase !== 'off' ? (
+                            <>
+                                <strong>DNS seluruh jaringan · {({
+                                    active: 'Sinkronisasi aktif',
+                                    syncing: 'Menyinkronkan daftar',
+                                    cleanup: 'Menghapus entri terkelola',
+                                    error: 'Gagal memverifikasi router',
+                                })[data.dns.phase]}</strong>
+                                <p>{data.dns.count} domain terakhir diverifikasi di MikroTik. {data.dns.pending} perubahan tersisa.
+                                    {data.dns.last && ' Terakhir diperiksa ' + new Date(data.dns.last * 1000).toLocaleString('id-ID') + '.'}</p>
+                                {(!data.dns.last || Date.now() / 1000 - data.dns.last > 180) && <p>Belum ada verifikasi dalam 3 menit terakhir. Periksa scheduler dan akses router.</p>}
+                                <p>Setiap menit, daftar aktif diterapkan ke semua perangkat yang menggunakan DNS MikroTik. DNS privat dapat melewati filter ini.</p>
+                            </>
+                        ) : data.pilot?.phase === 'running' ? (
                             <>
                                 <strong>Uji PPPoE {data.pilot.target}</strong> · {data.pilot.count} domain terakhir diverifikasi pada router pukul {new Date(data.pilot.last * 1000).toLocaleTimeString('id-ID')}.
                                 <p>Sinkronisasi tiap menit sampai pukul {new Date(data.pilot.until * 1000).toLocaleTimeString('id-ID')} waktu perangkat. Lebih dari {data.pilot.limit} domain akan menghentikan uji.</p>
@@ -164,7 +177,7 @@ export default function InternetPositifPage() {
                         ) : data.pilot?.phase === 'preparing' ? (
                             <strong>Menyiapkan uji terbatas. Menunggu verifikasi router.</strong>
                         ) : (
-                            <><strong>Daftar lokal.</strong> Sinkronisasi otomatis belum dijadwalkan. Uji dibatasi satu PPPoE dan maksimal 10 domain selama 10 menit.</>
+                            <><strong>Daftar lokal.</strong> Sinkronisasi DNS jaringan belum diaktifkan di server.</>
                         )}
                     </div>
                     <div className="grid items-start gap-5 xl:grid-cols-[320px_minmax(0,1fr)]">
@@ -176,7 +189,7 @@ export default function InternetPositifPage() {
                                     <textarea required rows={form.id ? 2 : 7} spellCheck={false} autoCapitalize="none" className={field + ' font-mono'} placeholder={'contoh.test\nwww.contoh.test'} value={form.domains} onChange={e => setForm({ ...form, domains: e.target.value })} />
                                 </label>
                                 <p className="text-xs font-normal leading-5 text-slate-600">{form.id ? 'Satu domain tanpa https:// atau jalur.' : 'Satu domain per baris, maksimal 500. Masukkan subdomain secara terpisah. Duplikat dilewati.'}</p>
-                                {form.id && <label className="flex items-center gap-2"><input type="checkbox" checked={form.enabled} onChange={e => setForm({ ...form, enabled: e.target.checked })} /> Sertakan dalam ekspor</label>}
+                                {form.id && <label className="flex items-center gap-2"><input type="checkbox" checked={form.enabled} onChange={e => setForm({ ...form, enabled: e.target.checked })} /> Sertakan dalam blokir dan ekspor</label>}
                                 <div className="flex flex-wrap gap-2">
                                     <button className={primary}>{form.id ? 'Simpan' : 'Tambahkan ke daftar'}</button>
                                     {form.id && <button type="button" className={button} onClick={() => setForm(emptyForm)}>Batal</button>}

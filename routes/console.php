@@ -3,6 +3,23 @@
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
+use App\Services\InternetPositifDns;
+
+Artisan::command('internet-positif:dns {mode=check} {--router=}', function (InternetPositifDns $dns) {
+    try {
+        $this->info($dns->run($this->argument('mode'), $this->option('router')));
+        return 0;
+    } catch (\Throwable $e) {
+        $this->error(get_class($e) === \RuntimeException::class ? $e->getMessage() :
+            'DNS belum terverifikasi. Periksa akses API Master MikroTik dan database.');
+        return 1;
+    }
+})->purpose('Sinkronisasi DNS Internet Positif: check, enable, sync, disable');
+
+Schedule::command('internet-positif:dns sync')
+    ->everyMinute()
+    ->withoutOverlapping(6)
+    ->runInBackground();
 
 Schedule::command('internet-positif:pilot sync')
     ->everyMinute()

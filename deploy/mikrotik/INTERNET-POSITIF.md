@@ -23,7 +23,20 @@ Gunakan ikon pensil untuk menyunting atau mengecualikan domain sementara. Unduha
 
 Secara bawaan daftar hanya tersimpan di web. Unduhan tidak mengubah DNS. Selama uji PPPoE di bawah, perubahan domain yang masuk ekspor juga memengaruhi perangkat uji pada sinkronisasi berikutnya.
 
-## Sinkronisasi otomatis untuk satu PPPoE
+## Sinkronisasi DNS jaringan
+
+Gunakan satu Master MikroTik aktif dengan IP privat yang sudah diverifikasi. API 8728 yang digunakan aplikasi tidak terenkripsi. Gunakan hanya pada jaringan manajemen terisolasi atau melalui terowongan aman. Jangan membuka akses API ke internet. Pastikan scheduler Laravel berjalan setiap menit, satu basis data dan satu cache persisten dipakai semua proses. Tidak ada migrasi tambahan setelah halaman admin tersedia.
+
+1. Tinjau daftar ekspor di admin dan cadangkan konfigurasi router. Pastikan entri bertanda RKN-IP-V1 memang khusus daftar ini. Hindari pengeditan DNS bersamaan. Ganti IP_ROUTER dengan alamat Master yang sudah diperiksa.
+2. Periksa rencana tanpa menulis menggunakan `php artisan internet-positif:dns check --router=IP_ROUTER`. Tinjau jumlah target, penambahan dan penghapusan.
+3. Aktifkan menggunakan `php artisan internet-positif:dns enable --router=IP_ROUTER`. Perintah ini langsung menerapkan daftar. Scheduler menjalankan `php artisan internet-positif:dns sync` setiap menit. Pastikan waktu verifikasi di halaman admin bergerak maju setelah dua menit. Tinjau juga jumlah entri di IP → DNS → Static.
+4. Untuk pemulihan gunakan `php artisan internet-positif:dns disable --router=IP_ROUTER`. Perintah membersihkan hanya entri NXDOMAIN dengan komentar khusus RKN-IP-V1. Jika tersisa lebih dari satu batch, scheduler meneruskan pembersihan. Pastikan status nonaktif sebelum mengubah Master. Jangan menghapus manual saat sinkronisasi masih aktif karena entri akan dibuat ulang.
+
+Tiap siklus melakukan hingga 100 perubahan, kemudian membaca ulang daftar. Status gagal bisa berarti sebagian perubahan sudah tertulis. Periksa router dan selesaikan konflik sebelum melanjutkan. Entri yang tidak bertanda tidak diambil alih. Tidak ada perubahan NAT, profil PPPoE, firewall, DNS hulu atau penghapusan cache global. Daftar berlaku untuk nama persis dan semua perangkat yang menggunakan resolver router. Daftarkan subdomain secara terpisah. DNS privat, resolver luar, cache dan VPN dapat memberikan hasil berbeda.
+
+Bandingkan jawaban A dan AAAA di router serta DNS bawaan laptop sebelum dan sesudah penerapan. Nama terdaftar seharusnya memberi NXDOMAIN. Periksa juga domain normal dan portal lokal. Timeout bukan bukti pemblokiran. Kondisi ini tidak menampilkan halaman bermerek otomatis.
+
+## Sinkronisasi otomatis untuk satu PPPoE (opsional, terpisah)
 
 Gunakan hanya untuk satu perangkat khusus. Jangan memakai akun modem bersama. Uji tidak mengubah DNS, NAT, profil PPP, sesi aktif atau urutan aturan yang sudah ada. Aturan baru ditambahkan di akhir filter IPv4. Uji memakai nama host TLS yang terlihat di TCP 443. QUIC, IPv6, ECH, koneksi lama, fragmentasi TLS, FastTrack, atau aturan accept yang lebih awal bisa melewati uji. Halaman informasi tidak otomatis muncul untuk HTTPS.
 

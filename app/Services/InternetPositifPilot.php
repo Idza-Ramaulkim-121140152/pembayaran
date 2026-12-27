@@ -162,6 +162,7 @@ class InternetPositifPilot
             $this->ensure(!$state || ($state['host'] === $host && $state['user'] === $user), 'Target berubah. Pulihkan konfigurasi uji sebelumnya.');
             $this->ensure(in_array($mode, ['check', 'start', 'sync', 'stop'], true), 'Mode tidak dikenal.');
             if ($mode === 'start') {
+                $this->ensure(InternetPositifDns::status()['phase'] === 'off', 'Sinkronisasi DNS seluruh jaringan sedang aktif.');
                 $this->ensure(app()->environment('testing') || !in_array(config('cache.default'), ['array', 'null'], true),
                     'Status uji memerlukan cache persisten.');
                 $this->ensure(!$state && $confirmation === $user, 'Uji sudah berjalan atau konfirmasi akun tidak cocok.');

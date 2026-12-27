@@ -83,6 +83,7 @@ class InternetPositifController extends Controller
             'total' => DB::table(self::TABLE)->count(),
             'categories' => self::CATEGORIES,
             'pilot' => \App\Services\InternetPositifPilot::status(),
+            'dns' => array_diff_key(\App\Services\InternetPositifDns::status(), ['pin' => true]),
             'notice' => $this->settings(),
         ])->header('Cache-Control', 'private, no-store');
     }

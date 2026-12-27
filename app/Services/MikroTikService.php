@@ -351,7 +351,7 @@ class MikroTikService
     /**
      * Read response from socket
      */
-    private function read($parse = true)
+    private function read($parse = true, bool $requireDone = false)
     {
         if (!$this->socket || !is_resource($this->socket)) {
             return [];
@@ -407,7 +407,7 @@ class MikroTikService
                 }
             }
             
-            if ($i > 20000) {
+            if ($i > ($requireDone ? 500000 : 20000)) {
                 break;
             }
         }
@@ -537,8 +537,8 @@ class MikroTikService
         }
         $this->write('', true);
         
-        $response = $this->read(true);
-        
+        $response = $this->read(true, $requireDone);
+
         $result = [];
         $currentItem = [];
         $done = false;
