@@ -20,13 +20,15 @@ class MikroTikService
     private $connectionLifetime;
     private $forceFreshReads;
     private $hasFreshSession = false;
+    private bool $strictLogin = false;
 
     // Static connection pool untuk persistent connection antar request dalam lifecycle PHP
     private static $connectionPool = [];
     private static $lastActivityTime = [];
 
-    public function __construct($host = null, $user = null, $pass = null, $port = null, $timeout = null)
+    public function __construct($host = null, $user = null, $pass = null, $port = null, $timeout = null, bool $strictLogin = false)
     {
+        $this->strictLogin = $strictLogin;
         $resolvedFromMaster = null;
         if ($host === null && $user === null && $pass === null && $port === null) {
             $resolvedFromMaster = $this->resolveFromActiveMasterMikrotik();
@@ -83,7 +85,7 @@ class MikroTikService
      */
     private function shouldUseConnectionPool()
     {
-        return $this->connectionLifetime > 0 && !$this->forceFreshReads;
+        return !$this->strictLogin && $this->connectionLifetime > 0 && !$this->forceFreshReads;
     }
 
     /**
@@ -262,6 +264,10 @@ class MikroTikService
             return true;
         }
 
+        if ($this->strictLogin) {
+            return $this->connectVerified();
+        }
+
         try {
             $this->socket = @fsockopen($this->host, $this->port, $errno, $errstr, $this->timeout);
             
@@ -316,6 +322,32 @@ class MikroTikService
         }
     }
 
+    // Dedicated RouterOS 7 session for DNS changes. Never reuse a pooled login.
+    private function connectVerified(): bool
+    {
+        try {
+            $this->socket = @fsockopen($this->host, $this->port, $errno, $error, $this->timeout);
+            if (!$this->socket) {
+                throw new Exception("Cannot connect to RouterOS ($errno)");
+            }
+            stream_set_timeout($this->socket, $this->timeout);
+            $this->write('/login', false);
+            $this->write('=name='.$this->user, false);
+            $this->write('=password='.$this->pass);
+            $reply = $this->read(false, true);
+            if (in_array('!trap', $reply, true) || in_array('!fatal', $reply, true)) {
+                throw new Exception('Login failed');
+            }
+            if ($reply !== ['!done']) {
+                throw new \RuntimeException('Login API tidak dikonfirmasi RouterOS. Periksa koneksi dan versi router.');
+            }
+            return $this->isConnected = true;
+        } catch (\Throwable $e) {
+            $this->disconnect();
+            throw $e;
+        }
+    }
+
     /**
      * Disconnect from MikroTik Router
      */
@@ -327,6 +359,10 @@ class MikroTikService
         $this->socket = null;
         $this->isConnected = false;
         $this->hasFreshSession = false;
+
+        if ($this->strictLogin) {
+            return;
+        }
 
         $poolKey = $this->getPoolKey();
         unset(self::$connectionPool[$poolKey]);
@@ -342,9 +378,9 @@ class MikroTikService
             throw new Exception("Socket connection is closed.");
         }
 
-        fputs($this->socket, $this->encodeLength(strlen($command)) . $command);
-        if ($param) {
-            fputs($this->socket, $this->encodeLength(0));
+        $word = $this->encodeLength(strlen($command)).$command.($param ? "\0" : '');
+        if (fputs($this->socket, $word) !== strlen($word)) {
+            throw new Exception('Incomplete socket write');
         }
     }
 
@@ -368,7 +404,7 @@ class MikroTikService
             $write = null;
             $except = null;
             
-            if (stream_select($read, $write, $except, 1) === false) {
+            if (stream_select($read, $write, $except, $this->strictLogin ? $this->timeout : 1) === false) {
                 break;
             }
             
@@ -377,9 +413,15 @@ class MikroTikService
             }
             
             $length = $this->decodeLength();
+            if ($this->strictLogin && feof($this->socket)) {
+                break;
+            }
             
             if ($length > 0) {
                 $line = fread($this->socket, $length);
+                if ($this->strictLogin && ($line === false || strlen($line) !== $length)) {
+                    throw new Exception('RouterOS tidak mengonfirmasi respons lengkap.');
+                }
                 if ($parse) {
                     $parsed = $this->parseLine($line);
                     if ($parsed) {
@@ -397,6 +439,9 @@ class MikroTikService
             } else {
                 if ($sawDone) {
                     break;
+                }
+                if ($this->strictLogin) {
+                    continue;
                 }
                 $read = [$this->socket];
                 $write = null;
@@ -535,7 +580,7 @@ class MikroTikService
             $prefix = str_starts_with($keyStr, '?') ? '' : '=';
             $this->write($prefix . $keyStr . '=' . $value, false);
         }
-        $this->write('', true);
+        $this->write('', !$this->strictLogin);
         
         $response = $this->read(true, $requireDone);
 

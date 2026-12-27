@@ -15,6 +15,26 @@ class InternetPositifDns
     private const TAG = 'RKN-IP-V1';
     private const MENU = '/ip/dns/static';
     private const BATCH = 100;
+    private string $stage = 'inisialisasi';
+
+    public function diagnostic(Throwable $e): string
+    {
+        $message = strtolower($e->getMessage());
+        $reason = match (true) {
+            $e instanceof \Illuminate\Contracts\Cache\LockTimeoutException => 'Sinkronisasi lain sedang berjalan. Tunggu satu menit.',
+            $e instanceof \Illuminate\Contracts\Encryption\DecryptException => 'Kredensial Master tidak dapat didekripsi. Periksa APP_KEY yang digunakan server tanpa menggantinya.',
+            $e instanceof \PDOException => 'Kueri database gagal (kode '.(int) $e->getCode().'). Periksa koneksi dan migrasi.',
+            str_contains($message, 'not enough permissions'), str_contains($message, 'permission denied') => 'Akun API tidak memiliki izin yang diperlukan.',
+            str_contains($message, 'cannot connect') => 'Koneksi TCP ke API Master MikroTik gagal. Periksa jalur dari server ke port 8728.',
+            str_contains($message, 'login failed'), str_contains($message, 'not logged in') => 'Login API MikroTik ditolak. Periksa akun Master dan izin API.',
+            str_contains($message, 'tidak mengonfirmasi') => 'Respons API RouterOS tidak lengkap atau melewati batas waktu.',
+            str_contains($message, 'command failed:') => 'Perintah ditolak RouterOS. Periksa izin API dan dukungan perintah.',
+            get_class($e) === RuntimeException::class => $e->getMessage(),
+            default => class_basename($e).' di '.basename($e->getFile()).':'.$e->getLine().'.',
+        };
+
+        return '['.$this->stage.'] '.$reason;
+    }
 
     public static function status(): array
     {
@@ -41,7 +61,7 @@ class InternetPositifDns
     {
         $this->requireSafe(filled($master->username) && filled($master->password_encrypted), 'Akses API belum lengkap.');
 
-        return new MikroTikService($master->host, $master->username, $master->password_encrypted, 8728, 4);
+        return new MikroTikService($master->host, $master->username, $master->password_encrypted, 8728, 4, strictLogin: true);
     }
 
     private function desired(): array
@@ -84,7 +104,9 @@ class InternetPositifDns
 
     public function run(string $mode, ?string $host = null): string
     {
+        $this->stage = 'kunci cache';
         return Cache::lock(self::KEY.':lock', 300)->block(2, function () use ($mode, $host) {
+            $this->stage = 'status site_settings';
             $state = self::status();
             $this->requireSafe(in_array($mode, ['check', 'enable', 'sync', 'disable'], true), 'Mode tidak dikenal.');
             if ($mode === 'sync' && $state['phase'] === 'off') {
@@ -96,6 +118,7 @@ class InternetPositifDns
             $check = $mode === 'check';
 
             try {
+                $this->stage = 'Master MikroTik';
                 $masters = MasterMikrotik::where('is_active', true)->limit(2)->get();
                 $master = $masters->first();
                 $this->requireSafe($masters->count() === 1 && (int) $master->port === 8728
@@ -107,10 +130,14 @@ class InternetPositifDns
                     'Target berbeda dari Master MikroTik yang disetujui.');
                 $authorized = true;
                 $this->requireSafe($cleanup || !InternetPositifPilot::pending(), 'Hentikan uji PPPoE terlebih dahulu.');
+                $this->stage = 'daftar domain';
                 $wanted = $cleanup ? [] : $this->desired();
+                $this->stage = 'kredensial Master';
                 $api = $this->connect($master);
+                $this->stage = 'API /ip/dns/print';
                 $this->requireSafe($cleanup || ($api->confirmedCommand('/ip/dns/print')[0]['allow-remote-requests'] ?? '') === 'true',
                     'Resolver pelanggan tidak aktif. Pengaturan DNS tidak diubah.');
+                $this->stage = 'API /ip/dns/static/print';
                 $before = $this->inventory($api, $wanted);
                 $add = array_diff_key($wanted, $before);
                 $remove = array_diff_key($before, $wanted);
@@ -118,6 +145,7 @@ class InternetPositifDns
                     return sprintf('Baca saja. Target %d, tambah %d, hapus %d entri bertanda.', count($wanted), count($add), count($remove));
                 }
 
+                $this->stage = 'simpan status awal';
                 $state['pin'] = $pin;
                 $state['phase'] = $cleanup ? 'cleanup' : 'syncing';
                 $this->save($state);
@@ -126,6 +154,7 @@ class InternetPositifDns
                     if ($budget <= 0) {
                         break;
                     }
+                    $this->stage = 'API /ip/dns/static/remove';
                     $api->confirmedCommand(self::MENU.'/remove', ['.id' => $id]);
                     unset($before[$name]);
                     $budget--;
@@ -134,6 +163,7 @@ class InternetPositifDns
                     if ($budget <= 0) {
                         break;
                     }
+                    $this->stage = 'API /ip/dns/static/add';
                     $api->confirmedCommand(self::MENU.'/add', [
                         'name' => $name, 'type' => 'NXDOMAIN', 'comment' => self::TAG,
                         'match-subdomain' => 'no', 'ttl' => '1m',
@@ -141,6 +171,7 @@ class InternetPositifDns
                     $before[$name] = true;
                     $budget--;
                 }
+                $this->stage = 'verifikasi DNS statis';
                 $after = ($add || $remove) ? $this->inventory($api, $wanted) : $before;
                 $this->requireSafe(!array_diff_key($after, $before) && !array_diff_key($before, $after),
                     'Pembacaan ulang DNS tidak cocok.');
@@ -149,6 +180,7 @@ class InternetPositifDns
                 if ($state['phase'] === 'off') {
                     unset($state['pin']);
                 }
+                $this->stage = 'simpan hasil verifikasi';
                 $state['last'] = now()->timestamp;
                 $state['count'] = count($after);
                 $state['pending'] = $remaining;
