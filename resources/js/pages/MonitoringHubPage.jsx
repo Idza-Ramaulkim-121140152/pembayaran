@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Activity, MapPin, Wifi, ClipboardList } from 'lucide-react';
+import { Activity, MapPin, Wifi, MapPinned } from 'lucide-react';
 
 const Monitoring = lazy(() => import('./Monitoring'));
 const MonitoringMaps = lazy(() => import('./MonitoringMaps'));
@@ -12,8 +12,8 @@ const TABS = [
     {
         id: 'prioritas',
         label: 'Prioritas Lapangan',
-        description: 'Gangguan, keluhan & prakiraan BMKG',
-        icon: ClipboardList,
+        description: 'Peta gangguan, pelanggan & cuaca',
+        icon: MapPinned,
         permissionKey: 'monitoring.view',
     },
     {

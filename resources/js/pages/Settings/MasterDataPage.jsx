@@ -26,6 +26,13 @@ const MASTER_MENU = [
         roles: ['superadmin', 'admin'],
     },
     {
+        title: 'Internet Positif',
+        description: 'Kelola daftar blokir dan pesan yang tampil kepada pelanggan.',
+        icon: Shield,
+        path: '/settings/internet-positif',
+        roles: ['superadmin', 'admin'],
+    },
+    {
         title: 'Paket Layanan',
         description: 'Kelola paket internet, profil MikroTik, dan visibilitas di form registrasi publik.',
         icon: Package,

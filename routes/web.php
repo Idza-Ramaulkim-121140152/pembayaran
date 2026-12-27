@@ -1,6 +1,7 @@
 
 <?php
 use App\Http\Controllers\CustomerController;
+use App\Http\Controllers\InternetPositifController;
 use App\Http\Controllers\CustomerIsolationPortalController;
 use App\Http\Controllers\MassOutageController;
 use App\Http\Controllers\OntProxyController;
@@ -85,6 +86,11 @@ Route::get('/', function (\Illuminate\Http\Request $request) {
 Route::get('/status-jaringan', function () {
     return view('app');
 })->name('network.status');
+
+// Public content notice. Keep independent of billing and customer sessions.
+Route::get('/internet-positif', [InternetPositifController::class, 'notice'])
+    ->withoutMiddleware('web')->name('internet.positif');
+Route::get('/internet-positif.html', fn () => redirect('/internet-positif'))->withoutMiddleware('web');
 
 // Public Customer Isolation Portal (Tanpa Login / Captive Portal)
 Route::get('/isolir', fn() => view('app'))->name('portal.isolir');
@@ -818,6 +824,15 @@ Route::middleware(['auth', 'track.user.activity'])->group(function () {
     Route::middleware('role:admin')->group(function () {
         Route::get('/settings/master-wilayah', fn() => view('app'))->name('master-wilayah.settings');
         Route::get('/settings/master-mikrotik', fn() => view('app'))->name('master-mikrotik.settings');
+        Route::middleware('permission:master.mikrotik.manage')->group(function () {
+            Route::get('/settings/internet-positif', fn () => view('app'));
+            Route::get('/api/internet-positif', [InternetPositifController::class, 'index']);
+            Route::put('/api/internet-positif/notice', [InternetPositifController::class, 'saveNotice']);
+            Route::get('/api/internet-positif/hosts', [InternetPositifController::class, 'hosts']);
+            Route::post('/api/internet-positif/domains', [InternetPositifController::class, 'store']);
+            Route::put('/api/internet-positif/domains/{id}', [InternetPositifController::class, 'update'])->whereNumber('id');
+            Route::delete('/api/internet-positif/domains/{id}', [InternetPositifController::class, 'destroy'])->whereNumber('id');
+        });
         Route::get('/settings/master-olt', fn() => view('app'))->name('master-olt.settings');
         Route::get('/settings/master-olts', fn() => view('app'))->name('master-olts.settings');
         Route::get('/settings/customer-wifi-links', fn() => view('app'))->name('settings.customer-wifi-links');
@@ -1034,7 +1049,8 @@ Route::middleware(['auth', 'track.user.activity'])->group(function () {
     // Remote ONT Web Gateway (MikroTik PPPoE & In-App Reverse Proxy) - requires monitoring.view permission
     Route::middleware('permission:monitoring.view')->group(function () {
         Route::get('/api/monitoring/field-brief', fn (\App\Services\FieldBriefService $service) =>
-            response()->json($service->summary()))->middleware('permission:complaint.view')->name('monitoring.field-brief');
+            response()->json($service->summary(request()->user()->hasPermission('monitoring.maps.view')))
+                ->header('Cache-Control', 'private, no-store'))->middleware('permission:complaint.view')->name('monitoring.field-brief');
         Route::get('/api/remote-ont/list', [OntProxyController::class, 'apiList'])->name('remote-ont.api.list');
         Route::post('/api/remote-ont/check-ping', [OntProxyController::class, 'checkPing'])->name('remote-ont.api.check-ping');
         Route::any('/ont-gateway/{ip}/{path?}', [OntProxyController::class, 'proxy'])

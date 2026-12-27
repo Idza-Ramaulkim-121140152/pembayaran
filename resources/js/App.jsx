@@ -50,6 +50,7 @@ const MasterWilayahPage = lazy(() => import('./pages/Settings/MasterWilayahPage'
 const MasterMikrotikPage = lazy(() => import('./pages/Settings/MasterMikrotikPage'));
 const MasterOltPage = lazy(() => import('./pages/MasterData/MasterOltPage'));
 const MasterDataPage = lazy(() => import('./pages/Settings/MasterDataPage'));
+const InternetPositifPage = lazy(() => import('./pages/Settings/InternetPositifPage'));
 const AccessPolicyPage = lazy(() => import('./pages/Settings/AccessPolicyPage'));
 const CustomerPackageManagementPage = lazy(() => import('./pages/Settings/CustomerPackageManagementPage'));
 const CustomerPackageMigrationPage = lazy(() => import('./pages/Settings/CustomerPackageMigrationPage'));
@@ -486,6 +487,7 @@ function App() {
                     <Route path="/settings/send-notification" element={<GuardedRoute permissionKey="master.wa_notification.manage" allowedRoles={['superadmin', 'admin']} element={<SendNotificationPage />} />} />
                     <Route path="/settings/master-wilayah" element={<GuardedRoute permissionKey="master.wilayah.manage" element={<MasterWilayahPage />} />} />
                     <Route path="/settings/master-mikrotik" element={<GuardedRoute permissionKey="master.mikrotik.manage" element={<MasterMikrotikPage />} />} />
+                    <Route path="/settings/internet-positif" element={<GuardedRoute permissionKey="master.mikrotik.manage" allowedRoles={['admin', 'superadmin']} element={<InternetPositifPage />} />} />
                     <Route path="/settings/master-olt" element={<GuardedRoute permissionKey="master.mikrotik.manage" element={<MasterOltPage />} />} />
                     <Route path="/settings/master-olts" element={<GuardedRoute permissionKey="master.mikrotik.manage" element={<MasterOltPage />} />} />
                     <Route path="/settings/customer-wifi-links" element={<GuardedRoute permissionKey="master.customer_wifi_links.manage" element={<CustomerWifiLinksPage />} />} />

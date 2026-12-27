@@ -1,0 +1,13 @@
+# Contoh untuk lab saja. Jangan jadikan default_server IP portal pembayaran.
+server {
+    listen 127.0.0.1:18081 default_server;
+    server_name _;
+    access_log off;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Cache-Control "no-store" always;
+
+    location / {
+        if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+        return 303 https://rumahkitanet.my.id/internet-positif;
+    }
+}

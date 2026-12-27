@@ -506,6 +506,16 @@ class MikroTikService
      */
     public function command($command, $params = [], $forceFresh = false)
     {
+        return $this->runCommand($command, $params, $forceFresh, false);
+    }
+
+    public function confirmedCommand(string $command, array $params = []): array
+    {
+        return $this->runCommand($command, $params, false, true);
+    }
+
+    private function runCommand($command, $params, $forceFresh, bool $requireDone)
+    {
         if ($forceFresh && $this->isConnectionValid()) {
             $this->disconnect();
         }
@@ -562,6 +572,10 @@ class MikroTikService
             }
         }
         
+        if ($requireDone && !$done) {
+            $this->disconnect();
+            throw new Exception('RouterOS tidak mengonfirmasi perintah.');
+        }
         if (!empty($currentItem) && !$done) {
             $result[] = $currentItem;
         }

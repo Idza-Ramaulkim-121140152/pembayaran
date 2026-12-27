@@ -19,7 +19,7 @@ class FieldWeatherService
     }
 
     // Match map points locally. Only a public administrative code goes to BMKG.
-    public function coverage(): array
+    private function villageCatalog(): array
     {
         $catalog = [];
         foreach (file(resource_path('lampung-selatan.csv'), FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $row) {
@@ -27,28 +27,64 @@ class FieldWeatherService
             $catalog[$this->key($district).'/'.$this->key($village)] = compact('code', 'district', 'village');
         }
 
-        $villages = MasterWilayahDesa::with('kecamatan:id,name')->get()->keyBy('id');
+        $matches = [];
+        foreach (MasterWilayahDesa::with('kecamatan:id,name')->get() as $desa) {
+            $key = $this->key((string) $desa->kecamatan?->name).'/'.$this->key($desa->name);
+            $matches[$desa->id] = $catalog[$key] ?? [
+                'village' => $desa->name, 'district' => $desa->kecamatan?->name, 'code' => null,
+            ];
+        }
+
+        return $matches;
+    }
+
+    public function coverage(bool $withMap = false): array
+    {
+        $villages = $this->villageCatalog();
+        $map = [];
+        $active = $withMap && !Cache::has('field:pppoe_warning') ? Cache::get('field:active_sessions', []) : [];
         $areas = [];
         $unmatched = 0;
         foreach (['odps' => Odp::query(), 'customers' => Customer::query()] as $kind => $query) {
-            $points = $query->whereNotNull('latitude')->whereNotNull('longitude')
-                ->selectRaw('desa_id, COUNT(*) as points')->groupBy('desa_id')->get();
+            $query->whereBetween('latitude', [-90, 90])->whereBetween('longitude', [-180, 180])
+                ->where('latitude', '!=', 0)->where('longitude', '!=', 0);
+            $columns = $kind === 'odps' ? ['nama'] : ['name', 'odp_id', 'odp', 'pppoe_username', 'is_active', 'is_service_isolated'];
+            $points = $withMap
+                ? $query->get(array_merge(['id', 'desa_id', 'latitude', 'longitude'], $columns))
+                : $query->selectRaw('desa_id, COUNT(*) as points')->groupBy('desa_id')->get();
             foreach ($points as $point) {
-                $desa = $villages->get($point->desa_id);
-                $key = $this->key((string) $desa?->kecamatan?->name).'/'.$this->key((string) $desa?->name);
-                $match = $catalog[$key] ?? null;
-                if (!$match) {
-                    $unmatched += $point->points;
+                $match = $villages[$point->desa_id] ?? null;
+                $count = $withMap ? 1 : $point->points;
+                if ($withMap) {
+                    $customer = $kind === 'customers';
+                    $login = $customer ? strtolower(trim((string) $point->pppoe_username)) : '';
+                    $map[] = [
+                        'id' => $point->id,
+                        'type' => $customer ? 'customer' : 'odp',
+                        'name' => $customer ? $point->name : $point->nama,
+                        'lat' => (float) $point->latitude,
+                        'lng' => (float) $point->longitude,
+                        'odp_id' => $customer ? $point->odp_id : null,
+                        'odp_name' => $customer ? $point->getRawOriginal('odp') : null,
+                        'online' => $login && $active && $point->is_active && !$point->is_service_isolated
+                            ? isset($active[$login]) : null,
+                        'village' => $match['village'] ?? null,
+                        'district' => $match['district'] ?? null,
+                        'code' => $match['code'] ?? null,
+                    ];
+                }
+                if (empty($match['code'])) {
+                    $unmatched += $count;
                     continue;
                 }
                 $code = $match['code'];
                 $areas[$code] ??= $match + ['odps' => 0, 'customers' => 0];
-                $areas[$code][$kind] += $point->points;
+                $areas[$code][$kind] += $count;
             }
         }
         ksort($areas);
 
-        return ['areas' => array_values($areas), 'unmatched' => $unmatched];
+        return ['areas' => array_values($areas), 'unmatched' => $unmatched] + ($withMap ? ['points' => $map] : []);
     }
 
     public function refresh(): int
@@ -95,9 +131,9 @@ class FieldWeatherService
         return $attempts;
     }
 
-    public function outlook(): array
+    public function outlook(bool $withMap = false): array
     {
-        $coverage = $this->coverage();
+        $coverage = $this->coverage($withMap);
         $now = now()->timestamp;
         foreach ($coverage['areas'] as &$area) {
             $cache = Cache::get('field-weather:'.$area['code']);

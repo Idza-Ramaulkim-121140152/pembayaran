@@ -1,6 +1,10 @@
 <?php
 
 return [
+    'pilot' => [
+        'router' => env('RKN_PILOT_ROUTER_IP'),
+        'user' => env('RKN_PILOT_PPPOE'),
+    ],
     'noc_interface' => env('NOC_WAN_INTERFACE', ''),
     'noc_ping_ip' => env('NOC_PING_IP', ''),
     'noc_rx_mbps' => env('NOC_WAN_DOWNLOAD_MBPS'),

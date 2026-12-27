@@ -1,0 +1,11 @@
+# Hanya baca. Jalankan per baris di Terminal WinBox jika diperlukan.
+# Tidak menampilkan akun PPP, kata sandi, isi cache, atau riwayat pelanggan.
+:put [/system resource get version]
+:put [/ip dns get allow-remote-requests]
+:put [/ip dns adlist print count-only]
+:put [/ip dns static print count-only]
+:foreach i in=[/ppp profile find] do={ :put ([/ppp profile get $i name] . " DNS=" . [:tostr [/ppp profile get $i dns-server]]) }
+/ip dhcp-server network print detail
+/ipv6 nd print detail
+/ip firewall filter print where chain=input
+/ipv6 firewall filter print where chain=input

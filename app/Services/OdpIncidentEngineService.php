@@ -106,6 +106,7 @@ class OdpIncidentEngineService
             }
         }
 
+        Cache::put('field:active_sessions', $activeUsernames, $now->copy()->addMinutes(15));
         Cache::forget('field:pppoe_warning');
 
         return [

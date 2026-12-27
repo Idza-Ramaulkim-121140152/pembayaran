@@ -66,6 +66,27 @@ class FieldBriefTest extends TestCase
         $this->assertEmpty($service->outlook()['areas'][0]['forecast']);
     }
 
+    public function test_map_keeps_unmatched_gps_and_excludes_private_fields_and_invalid_coordinates(): void
+    {
+        $odp = $this->point();
+        Customer::create(['name' => 'Rumah A', 'phone' => '08123456789', 'pppoe_username' => 'private-user',
+            'is_active' => true, 'latitude' => -5.61, 'longitude' => 105.55, 'odp_id' => $odp->id]);
+        Customer::create(['name' => 'Invalid', 'phone' => '08123456780', 'latitude' => 0, 'longitude' => 0]);
+        $this->assertArrayNotHasKey('points', app(FieldBriefService::class)->summary()['weather']);
+        cache()->put('field:active_sessions', ['private-user' => true], 900);
+        $response = $this->actingAs(User::factory()->create(['role' => User::ROLE_SUPERADMIN]))
+            ->getJson('/api/monitoring/field-brief')->assertOk()->assertJsonCount(2, 'weather.points')
+            ->assertJsonPath('weather.points.0.code', '18.01.06.2027')
+            ->assertJsonPath('weather.points.1.code', null)
+            ->assertJsonPath('weather.points.1.odp_id', $odp->id)
+            ->assertJsonPath('weather.points.1.online', true)
+            ->assertJsonPath('weather.unmatched', 1)
+            ->assertDontSee('private-user')->assertDontSee('08123456789');
+        $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        cache()->put('field:pppoe_warning', 'Router tidak terbaca', 60);
+        $this->assertNull(app(FieldWeatherService::class)->coverage(true)['points'][1]['online']);
+    }
+
     public function test_weather_failure_is_not_a_clear_forecast_and_is_rate_limited(): void
     {
         $this->point();
@@ -88,7 +109,7 @@ class FieldBriefTest extends TestCase
         $this->getJson('/api/monitoring/field-brief')->assertUnauthorized();
         $this->actingAs(User::factory()->create(['role' => User::ROLE_SUPERADMIN]))
             ->getJson('/api/monitoring/field-brief')->assertOk()
-            ->assertJsonPath('tickets.late', 1)->assertJsonPath('priorities.0.reports', 1)
+            ->assertJsonPath('priorities.0.odp_id', $point->id)->assertJsonPath('tickets.late', 1)->assertJsonPath('priorities.0.reports', 1)
             ->assertJsonPath('priorities.0.offline', 6)->assertDontSee('Private Name');
         $ai = $this->mock(OpenRouterService::class);
         $ai->shouldReceive('isConfigured')->andReturn(true);

@@ -4,6 +4,12 @@ use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 
+Schedule::command('internet-positif:pilot sync')
+    ->everyMinute()
+    ->when(fn () => \App\Services\InternetPositifPilot::pending())
+    ->withoutOverlapping(5)
+    ->runInBackground();
+
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');

@@ -10,7 +10,7 @@ class FieldBriefService
 {
     public function __construct(private FieldWeatherService $weather) {}
 
-    public function summary(): array
+    public function summary(bool $withMap = false): array
     {
         $checked = OdpHealthSnapshot::max('checked_at');
         $status = Cache::get('field:pppoe_warning');
@@ -51,6 +51,7 @@ class FieldBriefService
                     $shared = $cluster && $odp->pon_port_id
                         && $sharedCounts->get($odp->olt_id.'-'.$odp->pon_port_id, 0) > 1;
                     $priorities[] = [
+                        'odp_id' => $odp->id,
                         'name' => $odp->nama,
                         'area' => implode(', ', array_filter([$odp->desa?->name, $odp->desa?->kecamatan?->name])),
                         'offline' => $s->offline_count,
@@ -72,7 +73,7 @@ class FieldBriefService
             'warning' => $status,
             'priorities' => $priorities,
             'tickets' => $totals,
-            'weather' => $this->weather->outlook(),
+            'weather' => $this->weather->outlook($withMap),
         ];
         $data['advice'] = $status ? null : Cache::get($this->adviceKey($data));
 
