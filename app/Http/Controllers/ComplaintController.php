@@ -23,7 +23,7 @@ class ComplaintController extends Controller
     public function index(Request $request)
     {
         $query = Complaint::with(['customer', 'handler', 'assignee', 'rootCause'])
-            ->orderByDesc('created_at');
+            ->orderByDesc('created_at')->orderByDesc('id');
 
         if ($request->filled('status') && $request->status !== 'all') {
             $query->where('status', $request->status);
@@ -57,6 +57,27 @@ class ComplaintController extends Controller
             $query->whereNotNull('sla_resolution_due_at')
                 ->where('sla_resolution_due_at', '<=', now()->addHours(4))
                 ->whereNotIn('status', ['resolved', 'closed']);
+        }
+
+        if ($request->filled('sla')) {
+            $request->validate(['sla' => 'in:active,breached,due_soon,unassigned']);
+            $query->active();
+            $now = now();
+            $dueBy = static fn ($deadline, $operator) => static function ($q) use ($deadline, $operator) {
+                $q->where('sla_resolution_due_at', $operator, $deadline)
+                    ->orWhere(fn ($response) => $response->whereNull('first_response_at')
+                        ->where('sla_first_response_due_at', $operator, $deadline));
+            };
+            if ($request->sla === 'unassigned') {
+                $query->whereNull('assigned_to');
+            } elseif ($request->sla === 'breached') {
+                $query->where($dueBy($now, '<'));
+            } elseif ($request->sla === 'due_soon') {
+                $query->where($dueBy($now->copy()->addHours(2), '<='))
+                    ->where(fn ($q) => $q->whereNull('sla_resolution_due_at')->orWhere('sla_resolution_due_at', '>=', $now))
+                    ->where(fn ($q) => $q->whereNotNull('first_response_at')->orWhereNull('sla_first_response_due_at')
+                        ->orWhere('sla_first_response_due_at', '>=', $now));
+            }
         }
 
         $complaints = $query->paginate(20);
@@ -120,12 +141,11 @@ class ComplaintController extends Controller
             $validated['first_response_at'] = now();
         }
 
-        if (isset($validated['status']) && $validated['status'] === 'resolved') {
-            $validated['resolved_at'] = now();
-        }
-
-        if (isset($validated['status']) && $validated['status'] === 'closed') {
-            $validated['closed_at'] = now();
+        if (isset($validated['status']) && $validated['status'] !== $oldStatus) {
+            $validated['closed_at'] = $validated['status'] === 'closed' ? now() : null;
+            if ($validated['status'] !== 'closed') {
+                $validated['resolved_at'] = $validated['status'] === 'resolved' ? now() : null;
+            }
         }
 
         $validated['last_activity_at'] = now();

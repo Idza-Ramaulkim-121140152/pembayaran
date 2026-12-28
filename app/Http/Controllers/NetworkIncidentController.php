@@ -24,9 +24,17 @@ class NetworkIncidentController extends Controller
     {
         $this->ensureEnabled();
 
-        $query = NetworkIncident::query()
-            ->with(['odps:id,nama', 'creator:id,name'])
-            ->orderByDesc('started_at');
+        $request->validate([
+            'search' => 'nullable|string|max:120',
+            'scope' => 'nullable|in:all,active,critical,resolved',
+        ]);
+        $query = NetworkIncident::query()->with(['odps:id,nama', 'creator:id,name']);
+        if ($request->filled('search')) {
+            $term = '%'.trim($request->input('search')).'%';
+            $query->where(fn ($q) => $q->where('title', 'like', $term)
+                ->orWhere('meta->affected_area', 'like', $term)
+                ->orWhereHas('odps', fn ($odp) => $odp->where('nama', 'like', $term)));
+        }
 
         if ($request->filled('status')) {
             $query->where('status', $request->status);
@@ -36,9 +44,32 @@ class NetworkIncidentController extends Controller
             $query->where('severity', $request->severity);
         }
 
-        return response()->json([
-            'data' => $query->paginate((int) $request->input('per_page', 20)),
-        ]);
+        $result = [];
+        if ($request->filled('scope')) {
+            $result['summary'] = (clone $query)->toBase()->selectRaw("
+                COUNT(*) AS total,
+                COUNT(CASE WHEN status <> 'resolved' THEN 1 END) AS active,
+                COUNT(CASE WHEN status <> 'resolved' AND severity = 'critical' THEN 1 END) AS critical,
+                COUNT(CASE WHEN status = 'resolved' THEN 1 END) AS resolved
+            ")->first();
+
+            if (in_array($request->scope, ['active', 'critical'], true)) {
+                $query->where('status', '<>', 'resolved');
+                if ($request->scope === 'critical') {
+                    $query->where('severity', 'critical');
+                }
+            } elseif ($request->scope === 'resolved') {
+                $query->where('status', 'resolved');
+            }
+
+            $query->orderByRaw("CASE WHEN status = 'resolved' THEN 4
+                WHEN severity = 'critical' THEN 0 WHEN severity = 'high' THEN 1
+                WHEN severity = 'medium' THEN 2 ELSE 3 END");
+        }
+        $result['data'] = $query->orderByDesc('started_at')->orderByDesc('id')
+            ->paginate((int) $request->input('per_page', 20));
+
+        return response()->json($result);
     }
 
     public function store(Request $request)

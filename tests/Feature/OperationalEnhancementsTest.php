@@ -177,6 +177,32 @@ class OperationalEnhancementsTest extends TestCase
         $this->assertSame('menunggu konfirmasi', $invoice->status);
     }
 
+    public function test_kanban_columns_filter_sla_and_allow_reopening_without_losing_reply(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_SUPERADMIN]));
+        $customer = Customer::create(['name' => 'Kanban', 'phone' => '081122334455', 'due_date' => now()]);
+        $fields = [
+            'customer_id' => $customer->id, 'category' => 'gangguan', 'message' => 'Tes',
+            'admin_response' => 'Catatan awal', 'priority' => 'high', 'status' => 'pending',
+        ];
+        $ticket = Complaint::create($fields + [
+            'subject' => 'Terlambat', 'sla_first_response_due_at' => now()->subHour(),
+            'sla_resolution_due_at' => now()->addHour(),
+        ]);
+        Complaint::create($fields + ['subject' => 'Segera', 'sla_resolution_due_at' => now()->addHour()]);
+        $this->getJson('/api/complaints?status=pending&sla=breached')->assertOk()
+            ->assertJsonPath('total', 1)->assertJsonPath('data.0.id', $ticket->id);
+        $this->getJson('/api/complaints?status=pending&sla=due_soon')->assertOk()
+            ->assertJsonPath('total', 1)->assertJsonPath('data.0.subject', 'Segera');
+        foreach (['in_progress', 'resolved', 'closed', 'pending'] as $status) {
+            $this->putJson('/api/complaints/'.$ticket->id, ['status' => $status])->assertOk();
+            $this->getJson('/api/complaints?status='.$status.'&search=Terlambat')->assertOk()
+                ->assertJsonPath('total', 1)->assertJsonPath('data.0.admin_response', 'Catatan awal');
+        }
+        $this->assertNull($ticket->refresh()->resolved_at);
+        $this->assertNull($ticket->closed_at);
+    }
+
     public function test_sla_live_board_groups_breached_ticket(): void
     {
         $user = User::factory()->create(['role' => User::ROLE_SUPERADMIN]);
