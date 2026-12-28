@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
     Activity, AlertTriangle, CheckCircle, ChevronDown, ChevronLeft, ChevronRight,
-    Clock, Layers, RefreshCw, Search, ShieldAlert
+    Clock, Layers, MapPin, RefreshCw, Search, ShieldAlert
 } from 'lucide-react';
 import apiClient from '../services/api';
 
@@ -97,10 +98,12 @@ function IncidentRow({ item, now, refresh }) {
 
     return (
         <article className={'border-l-4 ' + (!resolved && item.severity === 'critical' ? 'border-l-red-500' : 'border-l-transparent')}>
-            <button type="button" className={row + ' grid w-full py-4 text-left text-sm text-slate-700 hover:bg-blue-50/60 ' + (expanded ? 'bg-blue-50/60' : '')}
-                aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            <div className={row + ' relative grid w-full py-4 text-left text-sm text-slate-700 hover:bg-blue-50/60 ' + (expanded ? 'bg-blue-50/60' : '')}>
                 <span className="col-span-2 min-w-0 pr-6 lg:col-span-1 lg:pr-0">
-                    <strong className="block break-words text-base text-slate-950">{item.title}</strong>
+                    <Link to={'/monitoring-maps?incident=' + item.id}
+                        className="flex items-start gap-2 break-words text-base font-bold text-blue-800 after:absolute after:inset-0 hover:underline">
+                        <MapPin className="mt-1 shrink-0" size={16} />{item.title}
+                    </Link>
                     {location && <span className="mt-1 block truncate text-slate-600">{location}</span>}
                 </span>
                 <span className={'inline-flex w-fit items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ' + tone}>
@@ -117,8 +120,12 @@ function IncidentRow({ item, now, refresh }) {
                     <span className="block text-xs text-slate-500 lg:hidden">Pulih (WIB)</span>
                     {resolved ? date(item.resolved_at) : <span className="inline-flex items-center gap-1 text-blue-700"><Clock size={14} />Berlangsung</span>}
                 </span>
-                <ChevronDown size={18} className={'justify-self-end text-slate-500 transition ' + (expanded ? 'rotate-180' : '')} />
-            </button>
+                <button type="button" aria-expanded={expanded} aria-label={'Detail dan tindakan ' + item.title}
+                    className="relative z-10 flex w-10 items-center justify-center justify-self-end rounded-lg bg-slate-100 hover:bg-slate-200"
+                    onClick={() => setExpanded(!expanded)}>
+                    <ChevronDown size={18} className={'transition ' + (expanded ? 'rotate-180' : '')} />
+                </button>
+            </div>
             {expanded && (
                 <div className="space-y-4 bg-slate-50 px-5 py-4 text-sm">
                     <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -217,7 +224,7 @@ export default function IncidentCommandPage() {
                     <h1 className="flex items-center gap-3 text-2xl font-bold text-slate-950 md:text-3xl">
                         <ShieldAlert className="shrink-0 text-blue-600" /> Gangguan Jaringan
                     </h1>
-                    <p className="mt-1 text-sm text-slate-600">Gangguan aktif diurutkan dari yang paling kritis. Pilih baris untuk melihat detail dan tindakan.</p>
+                    <p className="mt-1 text-sm text-slate-600">Klik gangguan untuk melihat peta ODP dan pelanggan. Pilih panah untuk detail dan tindakan.</p>
                 </div>
                 <button className={control + ' inline-flex items-center gap-2'} disabled={loading} onClick={() => refresh('')}>
                     <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Perbarui

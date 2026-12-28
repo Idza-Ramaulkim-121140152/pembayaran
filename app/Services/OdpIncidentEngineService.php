@@ -86,6 +86,16 @@ class OdpIncidentEngineService
                     'created_by' => $actorId,
                 ]);
                 $incident->odps()->sync([$odp->id]);
+                $incident->events()->create([
+                    'event_type' => 'opened',
+                    'message' => 'Sesi PPPoE tidak terdeteksi saat gangguan dibuka.',
+                    'meta' => [
+                        'missing_pppoe_customer_ids' => $customers
+                            ->reject(fn (Customer $customer) => isset($activeUsernames[strtolower(trim($customer->pppoe_username))]))
+                            ->pluck('id')->values()->all(),
+                    ],
+                    'created_by' => $actorId,
+                ]);
                 $this->publisherService->publish($incident, $actorId);
                 $this->auditLogService->log('incident.auto_opened', $incident, ['odp_id' => $odp->id], $actorId);
                 $created++;

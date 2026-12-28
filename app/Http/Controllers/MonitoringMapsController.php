@@ -3,21 +3,26 @@
 namespace App\Http\Controllers;
 
 use App\Models\Customer;
+use App\Models\NetworkIncident;
 use App\Models\Odp;
 use App\Services\MikroTikService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 class MonitoringMapsController extends Controller
 {
-    public function getMapData()
+    public function getMapData(Request $request)
     {
+        $incident = null;
+        if ($request->has('incident')) {
+            abort_unless($request->user()?->hasPermission('incident.view'), 403);
+            $request->validate(['incident' => 'required|integer|min:1']);
+            $incident = NetworkIncident::with('odps')->findOrFail($request->integer('incident'));
+        }
         try {
-            // Get customers with coordinates
-            $customers = Customer::whereNotNull('latitude')
-                ->whereNotNull('longitude')
-                ->select([
+            $customerQuery = Customer::query()->select([
                     'id',
                     'name',
                     'address',
@@ -29,16 +34,24 @@ class MonitoringMapsController extends Controller
                     'due_date',
                     'latitude',
                     'longitude'
-                ])
-                ->get();
-
-            $odpNameById = Odp::query()->pluck('nama', 'id');
-
-            // Get ODPs with coordinates and customer count
-            $odps = Odp::whereNotNull('latitude')
-                ->whereNotNull('longitude')
-                ->withCount('customers')
-                ->get();
+                ]);
+            if ($incident) {
+                $odps = $incident->odps->loadCount('customers');
+                $names = $odps->pluck('nama')->filter()->values();
+                $customerQuery->where(function ($query) use ($odps, $names) {
+                    $query->whereIn('odp_id', $odps->modelKeys())
+                        ->orWhere(fn ($legacy) => $legacy->whereNull('odp_id')
+                            ->whereIn(DB::raw('TRIM(odp)'), $names));
+                });
+            } else {
+                $customerQuery->whereNotNull('latitude')->whereNotNull('longitude');
+                $odps = Odp::whereNotNull('latitude')->whereNotNull('longitude')->withCount('customers')->get();
+            }
+            $customers = $customerQuery->get();
+            $odpNameById = $incident ? $odps->pluck('nama', 'id') : Odp::pluck('nama', 'id');
+            $snapshot = $incident?->events()->where('event_type', 'opened')->first()?->meta['missing_pppoe_customer_ids'] ?? null;
+            $missing = array_fill_keys($snapshot ?? [], true);
+            $sessionsKnown = false;
 
             $isolatedUsernameMap = [];
             $today = Carbon::today()->startOfDay();
@@ -77,7 +90,7 @@ class MonitoringMapsController extends Controller
                     }
                 }
 
-                // Add service status and online status to customers
+                $sessionsKnown = count($activeUsernames) > 0;
                 $customers = $customers->map(function ($customer) use ($activeUsernames, $activeUsersData) {
                     $normalizedUsername = strtolower(trim((string) ($customer->pppoe_username ?? '')));
                     $isOnline = in_array($normalizedUsername, $activeUsernames);
@@ -94,7 +107,7 @@ class MonitoringMapsController extends Controller
                     return $customer;
                 });
             } catch (\Exception $e) {
-                // If MikroTik connection fails, set all as offline
+                $sessionsKnown = false;
                 \Log::warning('MikroTik connection failed in MonitoringMaps: ' . $e->getMessage());
                 $customers = $customers->map(function ($customer) {
                     $customer->is_online = false;
@@ -104,8 +117,14 @@ class MonitoringMapsController extends Controller
                 });
             }
 
-            $customers = $customers->map(function ($customer) use ($odpNameById) {
-                if (empty($customer->odp) && !empty($customer->odp_id)) {
+            $customers = $customers->map(function ($customer) use ($odpNameById, $incident, $missing, $sessionsKnown) {
+                if ($incident) {
+                    $customer->missing_at_start = isset($missing[$customer->id]);
+                    if (!$sessionsKnown || !trim((string) $customer->pppoe_username)) {
+                        $customer->is_online = null;
+                    }
+                }
+                if (($incident || empty($customer->odp)) && !empty($customer->odp_id)) {
                     $customer->odp = $odpNameById[$customer->odp_id] ?? null;
                 }
 
@@ -128,8 +147,8 @@ class MonitoringMapsController extends Controller
 
                     return $customer;
                 })
-                ->filter(function ($customer) {
-                    return (bool) ($customer->is_service_active ?? false);
+                ->filter(function ($customer) use ($incident) {
+                    return $incident || $customer->is_service_active;
                 })
                 ->values();
 
@@ -137,7 +156,13 @@ class MonitoringMapsController extends Controller
                 'success' => true,
                 'data' => [
                     'customers' => $customers,
-                    'odps' => $odps
+                    'odps' => $odps,
+                    'incident' => $incident ? [
+                        'title' => $incident->title,
+                        'resolved' => $incident->status === 'resolved',
+                        'sessions_known' => $sessionsKnown,
+                        'missing_at_start_count' => is_array($snapshot) ? count($snapshot) : null,
+                    ] : null,
                 ]
             ]);
         } catch (\Exception $e) {
