@@ -36,8 +36,8 @@ function connection(customer) {
     return customer.is_online ? ['Online', '#059669'] : ['Sesi tidak terdeteksi', '#dc2626'];
 }
 
-function MonitoringMaps({ incidentId = null }) {
-    const focused = incidentId !== null;
+function MonitoringMaps({ incidentId = null, alertId = null }) {
+    const focused = incidentId !== null || alertId !== null;
     const mapRef = useRef(null);
     const didFocus = useRef(false);
     const mapInstanceRef = useRef(null);
@@ -70,7 +70,7 @@ function MonitoringMaps({ incidentId = null }) {
             setLoadingData(true);
             setDataError(null);
 
-            const response = await apiClient.get('/monitoring-maps', { params: focused ? { incident: incidentId } : {} });
+            const response = await apiClient.get('/monitoring-maps', { params: { incident: incidentId, alert: alertId } });
             const payload = response?.data;
 
             if (payload?.success && payload?.data) {
@@ -91,7 +91,7 @@ function MonitoringMaps({ incidentId = null }) {
         } catch (err) {
             const status = err?.response?.status;
             if (status === 404 || status === 422) {
-                setDataError('Gangguan tidak ditemukan.');
+                setDataError(alertId ? 'Tautan peringatan tidak ditemukan atau sudah kedaluwarsa.' : 'Gangguan tidak ditemukan.');
             } else if (status === 403) {
                 setDataError('Akses monitoring maps ditolak oleh policy.');
             } else if (status === 401) {
@@ -104,7 +104,7 @@ function MonitoringMaps({ incidentId = null }) {
         } finally {
             setLoadingData(false);
         }
-    }, [focused, incidentId]);
+    }, [incidentId, alertId, focused]);
 
     useEffect(() => {
         fetchMapData();
@@ -324,8 +324,10 @@ function MonitoringMaps({ incidentId = null }) {
                     <h1 className="text-2xl font-bold text-slate-950">{incident?.title || 'Peta gangguan'}</h1>
                     {incident && (
                         <div className="space-y-1 text-sm text-slate-700">
-                            <p><strong>{incident.resolved ? 'Sudah pulih' : 'Gangguan aktif'}</strong> · {data.odps.map(o => o.nama).join(', ') || 'ODP belum ditautkan'}</p>
-                            {historical ? (
+                            <p><strong>{incident.alert_at ? 'Peringatan ' + incident.alert_at : incident.resolved ? 'Sudah pulih' : 'Gangguan aktif'}</strong> · {data.odps.map(o => o.nama).join(', ') || 'ODP belum ditautkan'}</p>
+                            {incident.alert_at ? (
+                                <p>{customersWithCoords.length} dari {incident.customer_count} pelanggan dalam peringatan ditampilkan. Warna titik menunjukkan status koneksi saat ini.</p>
+                            ) : historical ? (
                                 <p>Saat gangguan mulai, {incident.missing_at_start_count} sesi pelanggan tidak terdeteksi. {affectedCount} titik terkait dapat ditampilkan dengan lingkaran jingga.</p>
                             ) : (
                                 <p>Riwayat per pelanggan tidak tersedia. Titik menunjukkan pelanggan yang saat ini terhubung ke ODP terkait.</p>

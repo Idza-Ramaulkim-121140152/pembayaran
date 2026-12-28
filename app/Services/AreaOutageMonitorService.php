@@ -317,7 +317,7 @@ class AreaOutageMonitorService
             ->where('is_service_isolated', false)
             ->whereNotNull('pppoe_username')
             ->where('pppoe_username', '!=', '')
-            ->get(['id', 'name', 'phone', 'pppoe_username', 'odp', 'address', 'latitude', 'longitude']);
+            ->get(['id', 'name', 'phone', 'pppoe_username', 'odp', 'odp_id', 'address', 'latitude', 'longitude']);
 
         // 4. Kelompokkan pelanggan berdasarkan kode area
         // Skip pelanggan yang akun PPPoE-nya terdaftar sebagai isolir di MikroTik
@@ -355,6 +355,7 @@ class AreaOutageMonitorService
                 'phone' => $c->phone,
                 'pppoe_username' => $c->pppoe_username,
                 'odp' => $c->odp,
+                'odp_id' => $c->odp_id,
                 'address' => $c->address,
                 'latitude' => $c->latitude !== null ? (float) $c->latitude : null,
                 'longitude' => $c->longitude !== null ? (float) $c->longitude : null,
@@ -428,6 +429,9 @@ class AreaOutageMonitorService
                     // Format pesan WhatsApp dengan AI Advisor
                     $actionUrl = $incident->action_url;
                     $message = $this->buildWhatsAppAlertMessage($code, $total, $activeCount, $inactiveCount, $inactivePercent, $now, $actionUrl, $diagnostic);
+                    if ($channel->number()) {
+                        $message .= "\n".NocMapLink::create('Gangguan wilayah '.$code, $data['inactive_customers']);
+                    }
 
                     if ($channel->send($message)) {
                         $sent++;

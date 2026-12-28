@@ -40,7 +40,8 @@ function LoginPage() {
             });
 
             if (response.ok) {
-                window.location.href = '/dashboard';
+                const { redirect } = await response.json();
+                window.location.href = redirect?.startsWith('/monitoring-maps?') ? redirect : '/dashboard';
             } else {
                 const data = await response.json();
                 setError(data.message || 'Email atau password salah');

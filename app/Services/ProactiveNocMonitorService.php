@@ -95,6 +95,12 @@ class ProactiveNocMonitorService
             $level = $samePon ? 'Jalur bersama' : ($isCluster ? 'Indikasi gangguan' : 'Peringatan optik');
             $alerts[] = [
                 'key' => $key.'|'.$level.'|'.$count.'|'.implode(',', $identities),
+                'map_title' => $level.' · '.$group['label'],
+                'points' => array_merge(
+                    $isCluster ? $group['offline'] : [],
+                    array_column($group['weak'], 'customer'),
+                    array_column($group['trends'], 'customer')
+                ),
                 'body' => "*$level* · $location\n".implode("\n", array_slice($details, 0, 8))
                     .(count($details) > 8 ? "\n+".(count($details) - 8).' temuan lain' : '')
                     ."\nDugaan: $cause\nRekomendasi: $action",
@@ -122,10 +128,14 @@ class ProactiveNocMonitorService
             if ($sendWa && !$ignoreCooldown && Cache::has($key)) {
                 continue;
             }
-            if ($bodies && mb_strlen(implode("\n\n", $bodies).$alert['body']) > 3400) {
+            $body = $alert['body'];
+            if ($sendWa && $owner && !empty($alert['points'])) {
+                $body .= NocMapLink::create($alert['map_title'], $alert['points']);
+            }
+            if ($bodies && mb_strlen(implode("\n\n", $bodies).$body) > 3400) {
                 break; // Unsent locations remain eligible on the next scan.
             }
-            $bodies[] = $alert['body'];
+            $bodies[] = $body;
             $keys[] = $key;
         }
         if (!$bodies) {

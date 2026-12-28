@@ -11,6 +11,7 @@ use App\Services\MikroTikService;
 use App\Services\NocUplinkService;
 use App\Services\ProactiveNocMonitorService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -64,11 +65,38 @@ class NocOwnerAlertTest extends TestCase
         }
         $this->assertStringNotContainsString('never-show-this', $result['message']);
         $this->assertStringNotContainsString('Rumah-4', $result['message']);
+        $this->assertSame(1, preg_match('~/monitoring-maps\?alert=([A-Za-z0-9]{32})~', $result['message'], $match));
+        $this->get($match[0])->assertRedirect('/login');
+        $user = User::factory()->create(['role' => User::ROLE_SUPERADMIN]);
+        $this->postJson('/login', ['email' => $user->email, 'password' => 'password'])
+            ->assertOk()->assertJsonPath('redirect', $match[0]);
+        Cache::put('mikrotik:maps_active_pppoe_connections', array_values($this->sessions), 60);
+        Cache::put('mikrotik:maps_isolated_secrets', [], 60);
+        $this->getJson('/api'.$match[0])->assertOk()->assertJsonCount(2, 'data.customers')
+            ->assertJsonPath('data.odps.0.nama', 'ODP-CNS-01')
+            ->assertJsonPath('data.incident.customer_count', 2);
+        $this->getJson('/api/monitoring-maps?alert='.str_repeat('z', 32))->assertNotFound();
         $this->assertSame('cooldown_active', $noc->scanAndAlert()['status']);
         Http::assertSentCount(1);
         Http::assertSent(fn ($request) => $request['phone'] === '6281123456789' && str_ends_with($request->url(), '/send'));
         $this->assertDatabaseCount('complaints', 0);
         $this->assertDatabaseCount('network_notices', 0);
+    }
+
+    public function test_area_link_includes_multiple_odps_and_expires_without_opening_the_full_map(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_SUPERADMIN]));
+        $other = Odp::create(['nama' => 'ODP-CNS-02', 'rasio_distribusi' => '1:8']);
+        Customer::where('name', 'Rumah-2')->update(['odp_id' => null, 'odp' => $other->nama]);
+        $points = Customer::whereIn('name', ['Rumah-1', 'Rumah-2'])->get(['id', 'odp_id', 'odp'])->toArray();
+        $link = \App\Services\NocMapLink::create('Gangguan wilayah CNS', $points);
+        $this->assertSame(1, preg_match('~/monitoring-maps\?alert=[A-Za-z0-9]{32}$~', $link, $match));
+        Cache::put('mikrotik:maps_active_pppoe_connections', [], 60);
+        Cache::put('mikrotik:maps_isolated_secrets', [], 60);
+        $this->getJson('/api'.$match[0])->assertOk()->assertJsonCount(2, 'data.odps')
+            ->assertJsonCount(2, 'data.customers')->assertJsonPath('data.incident.title', 'Gangguan wilayah CNS');
+        $this->travel(31)->days();
+        $this->getJson('/api'.$match[0])->assertNotFound();
     }
 
     public function test_three_optical_readings_detect_decline_before_critical_threshold(): void
@@ -84,6 +112,7 @@ class NocOwnerAlertTest extends TestCase
         $this->assertSame(0, $result['critical_rx_count']);
         $this->assertSame(1, $result['declining_rx_count']);
         $this->assertStringContainsString('turun 4 dB', $result['message']);
+        $this->assertStringContainsString('/monitoring-maps?alert=', $result['message']);
         Http::assertSentCount(1);
     }
 

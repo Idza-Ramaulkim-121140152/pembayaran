@@ -40,10 +40,17 @@ class AuthenticatedSessionController extends Controller
         ], $request->user()?->id);
 
         if ($request->wantsJson() || $request->ajax()) {
+            $redirect = '/dashboard';
+            $intended = (string) $request->session()->get('url.intended', '');
+            if (parse_url($intended, PHP_URL_PATH) === '/monitoring-maps'
+                && preg_match('/^(alert=[A-Za-z0-9]{32}|incident=[1-9][0-9]*)$/D', (string) parse_url($intended, PHP_URL_QUERY), $match)) {
+                $redirect = '/monitoring-maps?'.$match[1];
+                $request->session()->forget('url.intended');
+            }
             return response()->json([
                 'message' => 'Login successful',
                 'user' => $request->user(),
-                'redirect' => '/dashboard'
+                'redirect' => $redirect
             ]);
         }
 

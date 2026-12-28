@@ -112,7 +112,8 @@ export default function MonitoringHubPage({ defaultTab = 'mikrotik' }) {
             <Suspense fallback={<TabFallback />}>
                 {activeTab === 'prioritas' && <FieldBrief />}
                 {activeTab === 'mikrotik' && <Monitoring />}
-                {activeTab === 'maps' && <MonitoringMaps key={searchParams.get('incident') ?? 'all'} incidentId={searchParams.get('incident')} />}
+                {activeTab === 'maps' && <MonitoringMaps key={searchParams.toString()}
+                    incidentId={searchParams.get('incident')} alertId={searchParams.get('alert')} />}
                 {activeTab === 'genieacs' && <MonitoringGenieAcsPage />}
             </Suspense>
         </div>

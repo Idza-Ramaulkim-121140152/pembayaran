@@ -16,11 +16,17 @@ class MonitoringMapsController extends Controller
     public function getMapData(Request $request)
     {
         $incident = null;
-        if ($request->has('incident')) {
+        $alert = null;
+        if ($request->has('alert')) {
+            $request->validate(['alert' => 'required|string|alpha_num:ascii|size:32', 'incident' => 'prohibited']);
+            $alert = Cache::get('noc:map:'.$request->input('alert'));
+            abort_unless($alert, 404);
+        } elseif ($request->has('incident')) {
             abort_unless($request->user()?->hasPermission('incident.view'), 403);
             $request->validate(['incident' => 'required|integer|min:1']);
             $incident = NetworkIncident::with('odps')->findOrFail($request->integer('incident'));
         }
+        $focused = $incident || $alert;
         try {
             $customerQuery = Customer::query()->select([
                     'id',
@@ -35,7 +41,10 @@ class MonitoringMapsController extends Controller
                     'latitude',
                     'longitude'
                 ]);
-            if ($incident) {
+            if ($alert) {
+                $odps = Odp::whereKey($alert['odp_ids'])->withCount('customers')->get();
+                $customerQuery->whereKey($alert['customer_ids']);
+            } elseif ($incident) {
                 $odps = $incident->odps->loadCount('customers');
                 $names = $odps->pluck('nama')->filter()->values();
                 $customerQuery->where(function ($query) use ($odps, $names) {
@@ -48,7 +57,7 @@ class MonitoringMapsController extends Controller
                 $odps = Odp::whereNotNull('latitude')->whereNotNull('longitude')->withCount('customers')->get();
             }
             $customers = $customerQuery->get();
-            $odpNameById = $incident ? $odps->pluck('nama', 'id') : Odp::pluck('nama', 'id');
+            $odpNameById = $focused ? $odps->pluck('nama', 'id') : Odp::pluck('nama', 'id');
             $snapshot = $incident?->events()->where('event_type', 'opened')->first()?->meta['missing_pppoe_customer_ids'] ?? null;
             $missing = array_fill_keys($snapshot ?? [], true);
             $sessionsKnown = false;
@@ -117,14 +126,14 @@ class MonitoringMapsController extends Controller
                 });
             }
 
-            $customers = $customers->map(function ($customer) use ($odpNameById, $incident, $missing, $sessionsKnown) {
-                if ($incident) {
+            $customers = $customers->map(function ($customer) use ($odpNameById, $focused, $missing, $sessionsKnown) {
+                if ($focused) {
                     $customer->missing_at_start = isset($missing[$customer->id]);
                     if (!$sessionsKnown || !trim((string) $customer->pppoe_username)) {
                         $customer->is_online = null;
                     }
                 }
-                if (($incident || empty($customer->odp)) && !empty($customer->odp_id)) {
+                if (($focused || empty($customer->odp)) && !empty($customer->odp_id)) {
                     $customer->odp = $odpNameById[$customer->odp_id] ?? null;
                 }
 
@@ -147,8 +156,8 @@ class MonitoringMapsController extends Controller
 
                     return $customer;
                 })
-                ->filter(function ($customer) use ($incident) {
-                    return $incident || $customer->is_service_active;
+                ->filter(function ($customer) use ($focused) {
+                    return $focused || $customer->is_service_active;
                 })
                 ->values();
 
@@ -157,12 +166,17 @@ class MonitoringMapsController extends Controller
                 'data' => [
                     'customers' => $customers,
                     'odps' => $odps,
-                    'incident' => $incident ? [
+                    'incident' => $alert ? [
+                        'title' => $alert['title'],
+                        'alert_at' => $alert['at'],
+                        'customer_count' => count($alert['customer_ids']),
+                        'sessions_known' => $sessionsKnown,
+                    ] : ($incident ? [
                         'title' => $incident->title,
                         'resolved' => $incident->status === 'resolved',
                         'sessions_known' => $sessionsKnown,
                         'missing_at_start_count' => is_array($snapshot) ? count($snapshot) : null,
-                    ] : null,
+                    ] : null),
                 ]
             ]);
         } catch (\Exception $e) {
