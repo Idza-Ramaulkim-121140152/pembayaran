@@ -126,6 +126,7 @@ class WhatsAppNightSupportService
 
         foreach (array_unique($candidates) as $clean) {
             if ($clean !== '') {
+                WaSupportConversation::forget($clean);
                 if ($timestamp > 0 && $timestamp <= now()->timestamp + 60) {
                     Cache::put("wa_cs_admin_at_{$clean}", $timestamp, 3600);
                 }
@@ -449,8 +450,13 @@ class WhatsAppNightSupportService
         // 4. Identifikasi Pelanggan via CustomerResolutionService & kumpulkan konteks nyata DB + Live Diagnostics
         // Nama profil WhatsApp saja tidak membuktikan kepemilikan akun.
         $customer = $this->resolveCustomer($senderPhone, $senderLid, $pending ? '' : $senderName);
-        $customerDisplayName = $customer?->name ?: ($senderName ?: 'Pelanggan');
-        $context = $this->gatherCustomerContext($customer);
+        $customerDisplayName = $customer?->name ?: 'Kak';
+        $ids = array_filter([$cleanPhone, $senderLid]);
+        $sales = WaSupportConversation::wantsPackages($messageText);
+        $context = $this->gatherCustomerContext($customer, $sales);
+        $support = $mode === 'delayed_fallback'
+            ? WaSupportConversation::plan($ids, $customer, $messageText, $context)
+            : null;
 
         $contextReason = 'guest';
         $complaint = null;
@@ -468,7 +474,7 @@ class WhatsAppNightSupportService
         }
 
         // 5. Jika AI terkonfigurasi, analisis niat & ringkasan gejala terlebih dahulu
-        $aiAnalysis = $this->analyzeWithAi(
+        $aiAnalysis = $support ? null : $this->analyzeWithAi(
             $customerDisplayName,
             $messageText,
             $context,
@@ -480,9 +486,15 @@ class WhatsAppNightSupportService
             return ['status' => 'cancelled', 'send_success' => false];
         }
 
+        if (!$sales && preg_match('/\b(?:paket|mbps|upgrade|promo)\b|Rp\.?\s*\d/iu', (string) ($aiAnalysis['reply_message'] ?? ''))
+            && (!preg_match('/\b(?:tagihan|invoice|bayar)\b/iu', $messageText)
+                || preg_match('/mbps|promo|upgrade/iu', $aiAnalysis['reply_message']))) {
+            $aiAnalysis = ['needs_ticket' => false];
+        }
+
         $hasModelReply = is_string($aiAnalysis['reply_message'] ?? null)
             && trim($aiAnalysis['reply_message']) !== '';
-        if ($pending && !$hasModelReply) {
+        if ($pending && !$support && !$hasModelReply) {
             Log::warning('WA CS memakai pesan cadangan', ['pending_id' => $pending->id, 'provider' => $this->aiProvider()]);
         }
 
@@ -494,9 +506,18 @@ class WhatsAppNightSupportService
             $computedPriority = 'high';
         }
 
-        $shouldCreateTicket = $customer
+        $previousTicket = $support['state']['ticket_id'] ?? null;
+        if ($previousTicket && $customer && $support['ticket']) {
+            $complaint = Complaint::where('customer_id', $customer->id)
+                ->whereNull('closed_at')->whereNull('resolved_at')->find($previousTicket);
+            if ($complaint) {
+                $this->ticketingService->logEvent($complaint, 'comment', $messageText, true, null);
+            }
+        }
+
+        $shouldCreateTicket = !$complaint && !$sales && $customer
             && $contextReason === 'individual_ticket'
-            && (($aiAnalysis['needs_ticket'] ?? true) !== false);
+            && ($support['ticket'] ?? ($aiAnalysis['needs_ticket'] ?? !$pending));
 
         if ($shouldCreateTicket) {
             $symptomWithDiag = trim((string) ($aiAnalysis['symptom_summary'] ?? ''));
@@ -515,8 +536,12 @@ class WhatsAppNightSupportService
             $ticketNumber = $complaint->ticket_number ?? ('TCK-' . $complaint->id);
         }
 
+        if ($pending && ($support['handoff'] ?? false)) {
+            return ['status' => 'needs_admin', 'send_success' => false];
+        }
+
         // 7. Susun Pesan Respon Cerdas berbasis Konteks Pelanggan & Live Diagnostics
-        $replyMessage = $this->buildContextAwareReply(
+        $replyMessage = $support['reply'] ?? $this->buildContextAwareReply(
             $customerDisplayName,
             $messageText,
             $ticketNumber,
@@ -526,6 +551,11 @@ class WhatsAppNightSupportService
             $aiAnalysis,
             $mode
         );
+
+        if ($support && $ticketNumber) {
+            $support['state']['ticket_id'] = $complaint->id;
+            $replyMessage .= " Nomor laporan Kakak #{$ticketNumber}.";
+        }
 
         // Tawarkan remote reboot otomatis jika ONT online & perlu restart (bukan kasus redaman kritis/LOS)
         if (!$pending && $customer
@@ -552,8 +582,13 @@ class WhatsAppNightSupportService
             ? $senderLid.'@lid' : $senderPhone;
         $sendSuccess = $this->sendWhatsAppReply($targetPhone, $replyMessage, $customer?->id);
 
+        if ($pending && $support && $sendSuccess && $this->canStillReply($pending)) {
+            WaSupportConversation::save($ids, $support['state']);
+        }
+
         return [
             'status' => 'replied',
+            'guided' => $support !== null,
             'model_reply' => $hasModelReply,
             'mode' => $mode,
             'customer_id' => $customer?->id,
@@ -576,7 +611,9 @@ class WhatsAppNightSupportService
         // Cari via nomor telepon
         if ($phone !== '' && !$this->customerResolver->isLid($phone)) {
             $cust = $this->customerResolver->findCustomerByPhone($phone);
-            if ($cust) {
+            // Pencocokan sebagian nomor untuk bukti transfer tidak cukup untuk CS.
+            $national = static fn ($value) => preg_replace('/^(?:62|0)/', '', preg_replace('/\D/', '', (string) $value));
+            if ($cust && $national($cust->phone) === $national($phone)) {
                 if ($lid !== '') {
                     $this->customerResolver->rememberCustomerLid($cust->id, $lid);
                 }
@@ -607,14 +644,15 @@ class WhatsAppNightSupportService
     /**
      * Kumpulkan konteks nyata pelanggan dari database (isolir, tagihan, gangguan area, ONT).
      */
-    protected function gatherCustomerContext(?Customer $customer): array
+    protected function gatherCustomerContext(?Customer $customer, bool $sales = false): array
     {
         $packages = [];
         try {
-            $packages = Package::query()
-                ->where('is_active', true)
+            $packages = !$sales ? [] : Package::publicRegistration()
+                ->where('name', 'not like', '%test%')
+                ->where('name', 'not like', '%khusus%')
                 ->orderBy('price')
-                ->limit(8)
+                ->limit(3)
                 ->get(['name', 'speed', 'price'])
                 ->map(fn ($p) => [
                     'name' => $p->name,
@@ -759,9 +797,9 @@ class WhatsAppNightSupportService
                 . "\nAturan ketat:\n"
                 . "1. Jika context_reason == 'isolated', jelaskan bahwa layanan sedang dalam status ISOLIR/terbatas karena tagihan belum lunas, sebutkan nominal & link invoice dari konteks jika ada, set needs_ticket=false, dan JANGAN menyuruh restart modem.\n"
                 . "2. Jika context_reason == 'area_outage', jelaskan bahwa di area pelanggan memang terdeteksi gangguan massal aktif dan tim sedang menanganinya, set needs_ticket=false.\n"
-                . "3. Jika pelanggan hanya bertanya harga paket/pasang baru/info umum (bukan keluhan gangguan), jawab ramah menggunakan daftar 'packages' di konteks dan set needs_ticket=false.\n"
+                . "3. Jawab singkat, empatik, maksimal 3 kalimat dan satu pertanyaan. Hanya bahas paket bila diminta secara eksplisit dan ada daftar packages. Keluhan selalu didahulukan. Jangan mengarang status atau janji.\n"
                 . "4. Jika context_reason == 'individual_ticket' dan memang keluhan gangguan/teknis, periksa 'live_diagnostics': jika diagnosis_code == 'optical_rx_critical' sebutkan bahwa sinyal optik terdeteksi lemah/putus sehingga JANGAN suruh restart modem dan beritahu teknisi segera mengecek kabel; selain itu berikan panduan cek lampu LOS/restart modem singkat.\n"
-                . "5. Jika pelanggan ingin mengganti password WiFi, informasikan bisa langsung membalas dengan format: GANTI WIFI <password_baru> (minimal 8 karakter).\n"
+                . "5. Jangan meminta kata sandi. Arahkan perubahan WiFi ke admin.\n"
                 . "6. Gunakan HANYA data/angka/link yang ada di konteks.\n"
                 . "\nData: " . json_encode([
                     'customer_name' => $customerName,
@@ -848,7 +886,7 @@ class WhatsAppNightSupportService
             $this->ticketingService->logEvent(
                 $complaint,
                 'comment',
-                "Tiket dibuat secara otomatis oleh AI Mode Jaga Malam melalui keluhan WhatsApp ({$phone}). Menunggu tindak lanjut CS mulai pukul 08:00 WIB.",
+                "Tiket dibuat secara otomatis oleh CS melalui keluhan WhatsApp ({$phone}).",
                 true,
                 null,
                 ['source' => 'whatsapp_night_support', 'priority' => $priority]
@@ -915,7 +953,13 @@ class WhatsAppNightSupportService
             return $aiBody . ($ticketNumber && str_contains($aiBody, (string) $ticketNumber) ? '' : $ticketSuffix);
         }
 
-        if ($mode === 'delayed_fallback' || ($mode === 'standby_24h' && !$this->isNightShiftActive())) {
+        if ($mode === 'delayed_fallback') {
+            return $customer
+                ? "Maaf, Kak {$customerName}. Boleh dijelaskan sedikit lagi agar kami bisa membantu dengan tepat?"
+                : 'Maaf, Kak. Boleh tahu langganan internetnya atas nama siapa?';
+        }
+
+        if ($mode === 'standby_24h' && !$this->isNightShiftActive()) {
             $ticketLine = $ticketNumber
                 ? "✅ Laporan Anda sudah kami catat dengan *No. Tiket:* #{$ticketNumber}.\n\n"
                 : '';
@@ -1084,8 +1128,13 @@ class WhatsAppNightSupportService
                         $item
                     );
                     $sent = $result['send_success'];
-                    $note = !$sent ? 'Pengiriman tidak terkonfirmasi. Periksa chat secara manual.'
-                        : ($result['model_reply'] ? 'Balasan AI terkirim.' : 'Pesan cadangan terkirim. Periksa penyedia AI.');
+                    $note = match (true) {
+                        $result['status'] === 'needs_admin' => 'Perlu balasan admin. Panduan yang sama sudah diberikan.',
+                        !$sent => 'Pengiriman tidak terkonfirmasi. Periksa chat secara manual.',
+                        $result['guided'] => 'Balasan panduan CS terkirim.',
+                        $result['model_reply'] => 'Balasan AI terkirim.',
+                        default => 'Pesan cadangan terkirim. Periksa penyedia AI.',
+                    };
                 }
             } catch (\Throwable $e) {
                 $note = 'Pemrosesan gagal. Periksa log server.';
