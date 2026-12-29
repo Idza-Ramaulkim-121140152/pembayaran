@@ -8,6 +8,7 @@ const Dashboard = lazy(() => import('./pages/Dashboard'));
 const DashboardPredictionPage = lazy(() => import('./pages/DashboardPredictionPage'));
 const CustomersPage = lazy(() => import('./pages/Customers/CustomersPage'));
 const CustomerForm = lazy(() => import('./pages/Customers/CustomerForm'));
+const TopologyPage = lazy(() => import('./pages/Topology/TopologyPage'));
 const OdpPage = lazy(() => import('./pages/Odp/OdpPage'));
 const OdpMappingPage = lazy(() => import('./pages/Odp/OdpMappingPage'));
 const PengeluaranPage = lazy(() => import('./pages/Pengeluaran/PengeluaranPage'));
@@ -453,10 +454,11 @@ function App() {
                     <Route path="/alat-bisa-dicopot" element={<GuardedRoute permissionKey="customer.view" fallbackRoles={['superadmin', 'admin', 'teknisi']} element={<CustomerDismantlePage />} />} />
                     
                     {/* ODP */}
-                    <Route path="/odp" element={<GuardedRoute permissionKey="odp.view" element={<OdpPage />} />} />
-                    <Route path="/odp-mapping" element={<GuardedRoute permissionKey="odp.mapping.view" element={<OdpPage defaultTab="mapping" />} />} />
-                    <Route path="/odp-scanner" element={<GuardedRoute permissionKey="odp.view" element={<OdpPage defaultTab="scanner" />} />} />
-                    <Route path="/odp-scanner/:id" element={<GuardedRoute permissionKey="odp.view" element={<OdpPage defaultTab="scanner" />} />} />
+                    <Route path="/topologi" element={<GuardedRoute permissionKey={hasRoutePermission('odp.view') ? 'odp.view' : 'odp.mapping.view'} element={<TopologyPage can={hasRoutePermission} />} />} />
+                    <Route path="/odp" element={<GuardedRoute permissionKey="odp.view" element={<TopologyPage section="odp" can={hasRoutePermission}><OdpPage /></TopologyPage>} />} />
+                    <Route path="/odp-mapping" element={<GuardedRoute permissionKey="odp.mapping.view" element={<TopologyPage section="odp" can={hasRoutePermission}><OdpPage defaultTab="mapping" /></TopologyPage>} />} />
+                    <Route path="/odp-scanner" element={<GuardedRoute permissionKey="odp.view" element={<TopologyPage section="odp" can={hasRoutePermission}><OdpPage defaultTab="scanner" /></TopologyPage>} />} />
+                    <Route path="/odp-scanner/:id" element={<GuardedRoute permissionKey="odp.view" element={<TopologyPage section="odp" can={hasRoutePermission}><OdpPage defaultTab="scanner" /></TopologyPage>} />} />
                     
                     {/* Pengeluaran */}
                     <Route path="/pengeluaran" element={<GuardedRoute permissionKey="finance.expense.manage" element={<PengeluaranPage />} />} />
@@ -508,7 +510,7 @@ function App() {
                     <Route path="/aduan" element={<GuardedRoute permissionKey="complaint.view" element={<ComplaintsPage />} />} />
                     
                     {/* Monitoring */}
-                    <Route path="/super-panel" element={<GuardedRoute permissionKey="monitoring.view" element={<SuperPanelPage />} />} />
+                    <Route path="/super-panel" element={<GuardedRoute permissionKey="monitoring.view" element={<TopologyPage section="monitor" can={hasRoutePermission}><SuperPanelPage /></TopologyPage>} />} />
                     <Route path="/monitoring" element={<GuardedRoute permissionKey="monitoring.view" element={<MonitoringHubPage defaultTab="mikrotik" />} />} />
                     <Route path="/monitoring-maps" element={<GuardedRoute permissionKey="monitoring.maps.view" element={<MonitoringHubPage defaultTab="maps" />} />} />
                     <Route path="/monitoring-genieacs" element={<GuardedRoute permissionKey="monitoring.view" element={<MonitoringHubPage defaultTab="genieacs" />} />} />
@@ -535,7 +537,7 @@ function App() {
                     <Route path="/pinjaman" element={<GuardedRoute permissionKey="finance.mutation.view" element={<BorrowerLoansPage />} />} />
 
                     {/* Jalur Distribusi */}
-                    <Route path="/jalur-distribusi" element={<GuardedRoute permissionKey="odp.mapping.view" element={<DistributionRoutePage />} />} />
+                    <Route path="/jalur-distribusi" element={<GuardedRoute permissionKey="odp.mapping.view" element={<TopologyPage section="diagram" can={hasRoutePermission}><DistributionRoutePage /></TopologyPage>} />} />
 
                     {/* Instalasi */}
                     <Route path="/instalasi" element={<GuardedRoute permissionKey="installation.view" element={<InstallationPage />} />} />

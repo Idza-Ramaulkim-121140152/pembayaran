@@ -52,7 +52,7 @@ import Modal from '../../components/common/Modal';
 import apiClient from '../../services/api';
 import odpPortService from '../../services/odpPortService';
 import masterOltService from '../../services/masterOltService';
-import { attachSatelliteLayerWithFallback } from '../../utils/leafletTileFallback';
+import { attachTopologyLayers } from '../../utils/leafletTileFallback';
 import OdpInternalSchematic from './components/OdpInternalSchematic';
 
 // Optical ratio calculation lookup helper for instant live preview in modals
@@ -947,7 +947,7 @@ function NodeFormFields({
 
 export default function SuperPanelPage() {
     // Active Navigation Tab
-    const [activeTab, setActiveTab] = useState('gis'); // 'gis' | 'odp_stock' | 'olt_snmp' | 'genie_cpe' | 'customer_trace'
+    const [activeTab, setActiveTab] = useState('odp_stock'); // 'gis' | 'odp_stock' | 'olt_snmp' | 'genie_cpe' | 'customer_trace'
 
     // Global KPI Overview
     const [overviewStats, setOverviewStats] = useState(null);
@@ -1033,8 +1033,8 @@ export default function SuperPanelPage() {
         total_ports: 8,
         olt_id: '',
         pon_port_id: '',
-        latitude: -5.63125,
-        longitude: 105.54901,
+        latitude: '',
+        longitude: '',
         distribution_line: '',
         feeder_cable_info: '',
         location_address: '',
@@ -1350,7 +1350,7 @@ export default function SuperPanelPage() {
             });
 
             L.control.zoom({ position: 'bottomright' }).addTo(map);
-            attachSatelliteLayerWithFallback(L, map);
+            attachTopologyLayers(L, map);
 
             // Right-click anywhere on the map to place a new ODP/ODC point
             map.on('contextmenu', (e) => {
@@ -1438,6 +1438,7 @@ export default function SuperPanelPage() {
         // 3. Render OLT Nodes (Sentral OLT) - Movable & Draggable
         if (gisFilters.showOlt && gisData.olt_nodes) {
             gisData.olt_nodes.forEach((olt) => {
+                if (olt.latitude == null || olt.longitude == null) return;
                 const oltIcon = L.divIcon({
                     className: 'custom-olt-marker',
                     html: `
@@ -1537,6 +1538,7 @@ export default function SuperPanelPage() {
         // 4. Render ODC Nodes (Optical Distribution Cabinet) - Movable & Draggable
         if (gisFilters.showOdc && gisData.odc_nodes) {
             gisData.odc_nodes.forEach((odc) => {
+                if (odc.latitude == null || odc.longitude == null) return;
                 const odcIcon = L.divIcon({
                     className: 'custom-odc-marker',
                     html: `
@@ -1656,6 +1658,7 @@ export default function SuperPanelPage() {
         // 5. Render ODP Nodes - Movable & Draggable
         if (gisFilters.showOdp && gisData.odp_nodes) {
             gisData.odp_nodes.forEach((odp) => {
+                if (odp.latitude == null || odp.longitude == null) return;
                 const badgeColor = odp.status_color || '#10B981';
                 const odpIcon = L.divIcon({
                     className: 'custom-odp-marker',
@@ -1786,6 +1789,7 @@ export default function SuperPanelPage() {
         // 6. Render Customer Drop Nodes - Movable & Draggable (Easily grabbable 24px container)
         if (gisFilters.showCustomers && gisData.customer_nodes) {
             gisData.customer_nodes.forEach((cust) => {
+                if (cust.latitude == null || cust.longitude == null) return;
                 const custIcon = L.divIcon({
                     className: 'custom-customer-marker',
                     html: `
@@ -2035,6 +2039,10 @@ export default function SuperPanelPage() {
             return;
         }
         try {
+            if (![createNodeForm.latitude, createNodeForm.longitude].every(v => Number.isFinite(parseFloat(v)))) {
+                showToast('Tentukan lokasi titik terlebih dahulu.', 'warning');
+                return;
+            }
             setCreatingNode(true);
             const payload = {
                 ...createNodeForm,
@@ -2043,8 +2051,8 @@ export default function SuperPanelPage() {
                 total_ports: parseInt(createNodeForm.total_ports, 10) || (createNodeForm.device_type === 'odc' ? 24 : 8),
                 olt_id: createNodeForm.olt_id ? parseInt(createNodeForm.olt_id, 10) : null,
                 pon_port_id: createNodeForm.pon_port_id ? parseInt(createNodeForm.pon_port_id, 10) : null,
-                latitude: parseFloat(createNodeForm.latitude) || -5.63125,
-                longitude: parseFloat(createNodeForm.longitude) || 105.54901,
+                latitude: parseFloat(createNodeForm.latitude),
+                longitude: parseFloat(createNodeForm.longitude),
             };
             const res = await apiClient.post('/super-panel/node-create', payload);
             if (res.data?.success) {
@@ -2293,15 +2301,11 @@ export default function SuperPanelPage() {
                     <div>
                         <div className="flex items-center gap-2.5">
                             <h1 className="text-xl sm:text-2xl font-black tracking-tight text-white">
-                                SUPER PANEL <span className="text-blue-400 font-medium text-sm sm:text-base">| Pusat Kendali Jaringan Terpadu</span>
+                                Monitoring jaringan
                             </h1>
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse mr-1.5" />
-                                NOC LIVE
-                            </span>
                         </div>
                         <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-                            Konsolidasi WebGIS, Manajemen Stok Port ODP, Telemetri OLT SNMP, GenieACS CPE & Pelacak Topologi Pelanggan 360°
+                            Pantau port, sinyal perangkat dan sambungan pelanggan.
                         </p>
                     </div>
                 </div>
@@ -2444,7 +2448,7 @@ export default function SuperPanelPage() {
                     }`}
                 >
                     <MapPin className="w-4 h-4 text-cyan-400" />
-                    WebGIS Topologi Jaringan
+                    Editor peta lanjutan
                 </button>
 
                 <button
@@ -2597,6 +2601,7 @@ export default function SuperPanelPage() {
                                 type="button"
                                 onClick={() => {
                                     mapInstanceRef.current?.closePopup();
+                                    setCreateNodeForm(prev => ({...prev, latitude: '', longitude: ''}));
                                     setShowCreateNodeModal(true);
                                 }}
                                 className="px-3 py-1.5 rounded-xl font-bold bg-blue-600 hover:bg-blue-500 text-white flex items-center gap-1.5 transition text-xs shadow-lg shadow-blue-600/30"

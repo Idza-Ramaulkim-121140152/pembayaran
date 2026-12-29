@@ -190,12 +190,11 @@ const MENU_GROUPS = [
         items: [
             { key: 'dashboard', label: 'Dashboard', to: '/dashboard', icon: Home, match: (p) => p === '/dashboard' },
             { key: 'monitoringPekerjaan', label: 'Monitoring Pekerjaan', to: '/monitoring-pekerjaan', icon: HardHat, match: (p) => p.startsWith('/monitoring-pekerjaan') },
-            { key: 'superPanel', label: 'Super Panel', to: '/super-panel', icon: Shield, match: (p) => p.startsWith('/super-panel') },
+            { key: 'topology', label: 'Topologi', to: can('odp') || can('distributionRoute') ? '/topologi' : '/super-panel', icon: Network,
+                match: (p) => ['/topologi', '/super-panel', '/odp', '/jalur-distribusi'].some(prefix => p.startsWith(prefix)) },
             { key: 'dashboardPrediction', label: 'Prediksi', to: '/dashboard/prediksi', icon: Brain, match: (p) => p === '/dashboard/prediksi' },
             { key: 'pelanggan', label: 'Pelanggan', to: '/customers', icon: Users, match: (p) => p.startsWith('/customers') || p.startsWith('/pelanggan') },
             { key: 'verifikasi', label: 'Verifikasi', to: '/customer-verification', icon: ClipboardList, match: (p) => p.startsWith('/customer-verification') || p.startsWith('/customer-prospects') },
-            { key: 'odp', label: 'Manajemen ODP', to: '/odp', icon: Network, match: (p) => p.startsWith('/odp') },
-            { key: 'distributionRoute', label: 'Jalur Distribusi', to: '/jalur-distribusi', icon: GitBranch, match: (p) => p.startsWith('/jalur-distribusi') },
             { key: 'installation', label: 'Instalasi', to: '/instalasi', icon: Settings2, match: (p) => p.startsWith('/instalasi') },
             { key: 'complaints', label: 'Aduan', to: '/complaints', icon: MessageSquare, match: (p) => p.startsWith('/complaints') || p.startsWith('/aduan') },
             { key: 'incidents', label: 'Incident Center', to: '/incidents', icon: AlertTriangle, match: (p) => p.startsWith('/incidents') },
@@ -279,6 +278,7 @@ const MENU_GROUPS = [
 ];
 
 function can(menu) {
+    if (menu === 'topology') return ['odp', 'distributionRoute', 'superPanel'].some(can);
     const role = window.appUserRole || 'admin';
     if (ACCESS[menu] && !ACCESS[menu].includes(role)) {
         return false;

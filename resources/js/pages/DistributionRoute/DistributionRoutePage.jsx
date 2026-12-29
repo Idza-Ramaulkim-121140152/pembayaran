@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, GitBranchPlus, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import apiClient from '../../services/api';
 
 const NODE_COLORS = {
@@ -17,27 +16,6 @@ const CABLE_COLOR_HEX = {
     putih: '#e5e7eb',
     oranye: '#ea580c',
 };
-
-const CABLE_TYPE_OPTIONS = ['1 core', '2 core', '4 core', '8 core', '12 core', '24 core'];
-const CABLE_COLOR_OPTIONS = ['merah', 'biru', 'hijau', 'kuning', 'hitam', 'putih', 'oranye'];
-const SOURCE_TYPE_OPTIONS = ['OLT', 'ODC', 'ODP'];
-
-const INITIAL_NODE = {
-    id: 'olt-root',
-    nodeType: 'OLT',
-    label: 'OLT Utama',
-    parentId: '',
-    cableType: '',
-    cableColor: '',
-    attenuationIn: '',
-    attenuationOut: '',
-};
-
-function getAllowedParentTypes(nodeType) {
-    if (nodeType === 'OLT') return [];
-    if (nodeType === 'ODC') return ['OLT', 'ODC'];
-    return ['OLT', 'ODC', 'ODP'];
-}
 
 function toNumber(value) {
     const parsed = Number.parseFloat(value);
@@ -129,108 +107,16 @@ function buildMindmapLayout(nodes) {
 }
 
 export default function DistributionRoutePage() {
-    const [nodes, setNodes] = useState([INITIAL_NODE]);
-    const [loadingRoute, setLoadingRoute] = useState(true);
-    const [loadingOdps, setLoadingOdps] = useState(true);
-    const [message, setMessage] = useState('');
-    const [autosaveStatus, setAutosaveStatus] = useState('idle');
-    const [odps, setOdps] = useState([]);
-    const isInitialLoadDoneRef = useRef(false);
-    const autosaveTimeoutRef = useRef(null);
-    const [form, setForm] = useState({
-        nodeType: 'ODP',
-        label: '',
-        odpId: '',
-        sourceType: 'OLT',
-        parentId: 'olt-root',
-        cableType: '1 core',
-        cableColor: '',
-        attenuationIn: '',
-        attenuationOut: '',
-    });
-
-    const parentCandidates = useMemo(() => {
-        const allowed = getAllowedParentTypes(form.nodeType);
-        if (allowed.length === 0) return [];
-
-        return nodes.filter((node) => {
-            if (!allowed.includes(node.nodeType)) return false;
-            if (form.nodeType === 'ODP') {
-                return node.nodeType === form.sourceType;
-            }
-            return true;
-        });
-    }, [form.nodeType, form.sourceType, nodes]);
-
-    const positions = useMemo(() => buildMindmapLayout(nodes), [nodes]);
-
-    const availableOdpOptions = useMemo(() => {
-        const usedOdpIds = new Set(
-            nodes
-                .filter((node) => node.nodeType === 'ODP' && node.odpId)
-                .map((node) => Number(node.odpId))
-        );
-
-        return odps.filter((odp) => !usedOdpIds.has(Number(odp.id)) || Number(odp.id) === Number(form.odpId));
-    }, [nodes, odps, form.odpId]);
-
+    const [nodes, setNodes] = useState([]);
+    const [message, setMessage] = useState('Memuat arsip…');
     useEffect(() => {
-        const fetchInitialData = async () => {
-            try {
-                setLoadingOdps(true);
-                const odpResponse = await apiClient.get('/odp');
-                setOdps(odpResponse.data?.data || []);
-
-                setLoadingRoute(true);
-                const response = await apiClient.get('/distribution-routes/latest');
-                const routeData = response.data?.data;
-
-                if (routeData?.nodes?.length) {
-                    setNodes(routeData.nodes);
-                    setMessage('Data jalur terakhir berhasil dimuat dari database.');
-                }
-            } catch (error) {
-                setMessage('Gagal memuat data jalur/ODP dari database.');
-            } finally {
-                setLoadingRoute(false);
-                setLoadingOdps(false);
-                isInitialLoadDoneRef.current = true;
-            }
-        };
-
-        fetchInitialData();
+        apiClient.get('/distribution-routes/latest').then(({data}) => {
+            const saved = data?.data?.nodes || [];
+            setNodes(saved);
+            setMessage(saved.length ? 'Arsip hanya baca. Periksa sambungan sebelum memakai data lama.' : 'Belum ada arsip.');
+        }).catch(() => setMessage('Arsip gagal dimuat.'));
     }, []);
-
-    useEffect(() => {
-        if (!isInitialLoadDoneRef.current) {
-            return;
-        }
-
-        if (autosaveTimeoutRef.current) {
-            clearTimeout(autosaveTimeoutRef.current);
-        }
-
-        autosaveTimeoutRef.current = setTimeout(async () => {
-            try {
-                setAutosaveStatus('saving');
-                await apiClient.post('/distribution-routes/save', {
-                    nodes,
-                });
-                setAutosaveStatus('saved');
-                setMessage('Perubahan tersimpan otomatis.');
-            } catch (error) {
-                setAutosaveStatus('error');
-                setMessage('Gagal menyimpan otomatis ke database.');
-            }
-        }, 700);
-
-        return () => {
-            if (autosaveTimeoutRef.current) {
-                clearTimeout(autosaveTimeoutRef.current);
-            }
-        };
-    }, [nodes]);
-
+    const positions = useMemo(() => buildMindmapLayout(nodes), [nodes]);
     const edgeData = useMemo(() => {
         return nodes
             .filter((node) => node.parentId)
@@ -256,98 +142,6 @@ export default function DistributionRoutePage() {
     const maxX = Math.max(...[...positions.values()].map((p) => p.x), 0) + 220;
     const maxY = Math.max(...[...positions.values()].map((p) => p.y), 0) + 120;
 
-    const onInput = (key, value) => {
-        setForm((prev) => ({
-            ...prev,
-            [key]: value,
-        }));
-    };
-
-    const onNodeTypeChange = (nodeType) => {
-        setForm((prev) => ({
-            ...prev,
-            nodeType,
-            label: '',
-            odpId: '',
-            sourceType: 'OLT',
-            parentId: '',
-        }));
-    };
-
-    const addNode = (event) => {
-        event.preventDefault();
-
-        const selectedOdp = odps.find((item) => Number(item.id) === Number(form.odpId));
-        const trimmedLabel = form.nodeType === 'ODP' ? (selectedOdp?.nama || '').trim() : form.label.trim();
-        if (!trimmedLabel) {
-            alert(form.nodeType === 'ODP' ? 'Silakan pilih ODP dari data Kelola ODP.' : 'Nama titik jalur wajib diisi.');
-            return;
-        }
-
-        if (form.nodeType !== 'OLT' && !form.parentId) {
-            alert('Silakan pilih titik sumber/jalur masuk terlebih dahulu.');
-            return;
-        }
-
-        const id = `node-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-        const nextNode = {
-            id,
-            nodeType: form.nodeType,
-            label: trimmedLabel,
-            odpId: form.nodeType === 'ODP' ? Number(form.odpId) : null,
-            parentId: form.nodeType === 'OLT' ? '' : form.parentId,
-            cableType: form.nodeType === 'OLT' ? '' : form.cableType,
-            cableColor: form.cableType === '1 core' ? '' : form.cableColor,
-            attenuationIn: form.nodeType === 'OLT' ? '' : form.attenuationIn,
-            attenuationOut: form.nodeType === 'OLT' ? '' : form.attenuationOut,
-        };
-
-        setNodes((prev) => [...prev, nextNode]);
-        setForm((prev) => ({
-            ...prev,
-            label: '',
-            odpId: '',
-            parentId: '',
-            attenuationIn: '',
-            attenuationOut: '',
-        }));
-    };
-
-    const removeNode = (nodeId) => {
-        if (nodeId === 'olt-root') {
-            alert('OLT utama tidak bisa dihapus.');
-            return;
-        }
-
-        setNodes((prev) => {
-            const childMap = new Map();
-
-            prev.forEach((node) => {
-                if (!node.parentId) return;
-                if (!childMap.has(node.parentId)) {
-                    childMap.set(node.parentId, []);
-                }
-                childMap.get(node.parentId).push(node.id);
-            });
-
-            const idsToDelete = new Set([nodeId]);
-            const stack = [nodeId];
-
-            while (stack.length > 0) {
-                const currentId = stack.pop();
-                const children = childMap.get(currentId) || [];
-                children.forEach((childId) => {
-                    if (!idsToDelete.has(childId)) {
-                        idsToDelete.add(childId);
-                        stack.push(childId);
-                    }
-                });
-            }
-
-            return prev.filter((node) => !idsToDelete.has(node.id));
-        });
-    };
-
     const exportSvg = () => {
         const svgElement = document.getElementById('distribution-mindmap-svg');
         if (!svgElement) return;
@@ -366,200 +160,9 @@ export default function DistributionRoutePage() {
         URL.revokeObjectURL(url);
     };
 
-    return (
-        <div className="space-y-6">
-            <div className="rounded-2xl bg-gradient-to-r from-cyan-700 via-sky-700 to-indigo-700 p-6 text-white shadow-lg">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div className="space-y-1">
-                        <div className="text-sm font-semibold text-cyan-100">Mode global: satu data untuk semua jalur distribusi</div>
-                        <div className="inline-flex items-center rounded-full border border-white/25 bg-white/10 px-3 py-1 text-xs font-medium text-white">
-                            {autosaveStatus === 'saving' && 'Sedang menyimpan...'}
-                            {autosaveStatus === 'saved' && 'Tersimpan otomatis'}
-                            {autosaveStatus === 'error' && 'Gagal simpan otomatis'}
-                            {autosaveStatus === 'idle' && 'Belum ada perubahan'}
-                        </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                        <button
-                            type="button"
-                            onClick={exportSvg}
-                            className="inline-flex items-center gap-2 rounded-xl bg-white/20 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/30"
-                        >
-                            <Download size={16} />
-                            Unduh Gambar SVG
-                        </button>
-                    </div>
-                </div>
-                {message && (
-                    <div className="mt-4 rounded-lg bg-white/10 px-3 py-2 text-sm text-white">
-                        {message}
-                    </div>
-                )}
-            </div>
-
-            <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-                <div className="xl:col-span-4">
-                    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                        <div className="mb-4 flex items-center gap-2">
-                            <GitBranchPlus size={18} className="text-sky-700" />
-                            <h2 className="text-lg font-semibold text-slate-800">Tambah Titik Jalur</h2>
-                        </div>
-
-                        <form onSubmit={addNode} className="space-y-3">
-                            <div>
-                                <label className="mb-1 block text-sm font-medium text-slate-700">Jenis Titik</label>
-                                <select
-                                    value={form.nodeType}
-                                    onChange={(e) => onNodeTypeChange(e.target.value)}
-                                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
-                                >
-                                    <option value="OLT">OLT</option>
-                                    <option value="ODC">ODC</option>
-                                    <option value="ODP">ODP</option>
-                                </select>
-                            </div>
-
-                            <div>
-                                <label className="mb-1 block text-sm font-medium text-slate-700">{form.nodeType === 'ODP' ? 'Pilih ODP (dari Kelola ODP)' : 'Nama Titik'}</label>
-                                {form.nodeType === 'ODP' ? (
-                                    <select
-                                        value={form.odpId}
-                                        onChange={(e) => onInput('odpId', e.target.value)}
-                                        disabled={loadingOdps}
-                                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none disabled:bg-slate-100"
-                                    >
-                                        <option value="">{loadingOdps ? 'Memuat data ODP...' : 'Pilih ODP'}</option>
-                                        {availableOdpOptions.map((odp) => (
-                                            <option key={odp.id} value={odp.id}>
-                                                {odp.nama}
-                                            </option>
-                                        ))}
-                                    </select>
-                                ) : (
-                                    <input
-                                        type="text"
-                                        value={form.label}
-                                        onChange={(e) => onInput('label', e.target.value)}
-                                        placeholder="Contoh: ODC A1"
-                                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
-                                    />
-                                )}
-                            </div>
-
-                            {form.nodeType === 'ODP' && (
-                                <div>
-                                    <label className="mb-1 block text-sm font-medium text-slate-700">In ODP Dari</label>
-                                    <select
-                                        value={form.sourceType}
-                                        onChange={(e) => {
-                                            onInput('sourceType', e.target.value);
-                                            onInput('parentId', '');
-                                        }}
-                                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
-                                    >
-                                        {SOURCE_TYPE_OPTIONS.map((type) => (
-                                            <option key={type} value={type}>
-                                                {type}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                            )}
-
-                            {form.nodeType !== 'OLT' && (
-                                <div>
-                                    <label className="mb-1 block text-sm font-medium text-slate-700">Sumber Jalur</label>
-                                    <select
-                                        value={form.parentId}
-                                        onChange={(e) => onInput('parentId', e.target.value)}
-                                        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
-                                    >
-                                        <option value="">Pilih sumber jalur</option>
-                                        {parentCandidates.map((candidate) => (
-                                            <option key={candidate.id} value={candidate.id}>
-                                                {candidate.nodeType} - {candidate.label}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                            )}
-
-                            {form.nodeType !== 'OLT' && (
-                                <>
-                                    <div>
-                                        <label className="mb-1 block text-sm font-medium text-slate-700">Jenis Kabel</label>
-                                        <select
-                                            value={form.cableType}
-                                            onChange={(e) => {
-                                                onInput('cableType', e.target.value);
-                                                if (e.target.value === '1 core') {
-                                                    onInput('cableColor', '');
-                                                }
-                                            }}
-                                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
-                                        >
-                                            {CABLE_TYPE_OPTIONS.map((type) => (
-                                                <option key={type} value={type}>
-                                                    {type}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    </div>
-
-                                    <div>
-                                        <label className="mb-1 block text-sm font-medium text-slate-700">Warna Kabel</label>
-                                        <select
-                                            value={form.cableColor}
-                                            onChange={(e) => onInput('cableColor', e.target.value)}
-                                            disabled={form.cableType === '1 core'}
-                                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
-                                        >
-                                            <option value="">{form.cableType === '1 core' ? 'Tidak ada warna (1 core)' : 'Pilih warna kabel'}</option>
-                                            {CABLE_COLOR_OPTIONS.map((color) => (
-                                                <option key={color} value={color}>
-                                                    {color}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    </div>
-
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <div>
-                                            <label className="mb-1 block text-sm font-medium text-slate-700">Redaman In (dB)</label>
-                                            <input
-                                                type="number"
-                                                step="0.01"
-                                                value={form.attenuationIn}
-                                                onChange={(e) => onInput('attenuationIn', e.target.value)}
-                                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
-                                            />
-                                        </div>
-                                        <div>
-                                            <label className="mb-1 block text-sm font-medium text-slate-700">Redaman Out (dB)</label>
-                                            <input
-                                                type="number"
-                                                step="0.01"
-                                                value={form.attenuationOut}
-                                                onChange={(e) => onInput('attenuationOut', e.target.value)}
-                                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
-                                            />
-                                        </div>
-                                    </div>
-                                </>
-                            )}
-
-                            <button
-                                type="submit"
-                                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-sky-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-sky-800"
-                            >
-                                <Plus size={16} />
-                                Tambah ke Jalur
-                            </button>
-                        </form>
-                    </div>
-                </div>
-
-                <div className="xl:col-span-8">
+    return <div className="space-y-4">
+        <p>{message}</p>
+        {!!nodes.length && <button className="rounded-lg bg-blue-700 p-3 text-white" onClick={exportSvg}>Unduh SVG</button>}
                     <div className="overflow-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                         <svg
                             id="distribution-mindmap-svg"
@@ -567,7 +170,7 @@ export default function DistributionRoutePage() {
                             width={Math.max(maxX, 920)}
                             height={Math.max(maxY, 500)}
                             viewBox={`0 0 ${Math.max(maxX, 920)} ${Math.max(maxY, 500)}`}
-                            className="h-auto w-full"
+                            className="h-auto"
                         >
                             <defs>
                                 <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
@@ -622,47 +225,5 @@ export default function DistributionRoutePage() {
                             })}
                         </svg>
                     </div>
-                </div>
-            </div>
-
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <h2 className="mb-3 text-lg font-semibold text-slate-800">Ringkasan Titik Jalur</h2>
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-                    {nodes.map((node) => {
-                        const lossDb = calculateLoss(node.attenuationIn, node.attenuationOut);
-                        const parent = nodes.find((item) => item.id === node.parentId);
-
-                        return (
-                            <div key={`card-${node.id}`} className="rounded-xl border border-slate-200 p-4">
-                                <div className="mb-2 flex items-center justify-between">
-                                    <span className="rounded-full px-2.5 py-1 text-xs font-semibold text-white" style={{ backgroundColor: NODE_COLORS[node.nodeType] }}>
-                                        {node.nodeType}
-                                    </span>
-                                    {node.id !== 'olt-root' && (
-                                        <button
-                                            type="button"
-                                            onClick={() => removeNode(node.id)}
-                                            className="rounded-md p-1.5 text-red-600 transition hover:bg-red-50"
-                                            title="Hapus titik"
-                                        >
-                                            <Trash2 size={16} />
-                                        </button>
-                                    )}
-                                </div>
-                                <p className="text-sm font-semibold text-slate-900">{node.label}</p>
-                                <p className="mt-1 text-xs text-slate-500">Sumber: {parent ? `${parent.nodeType} - ${parent.label}` : '-'}</p>
-                                <p className="mt-2 text-xs text-slate-600">
-                                    Kabel: {node.cableType || '-'}
-                                    {node.cableType === '1 core' ? ' (tanpa warna)' : node.cableColor ? ` / ${node.cableColor}` : ''}
-                                </p>
-                                <p className="text-xs text-slate-600">Redaman in: {formatDb(node.attenuationIn)}</p>
-                                <p className="text-xs text-slate-600">Redaman out: {formatDb(node.attenuationOut)}</p>
-                                <p className="text-xs font-semibold text-slate-700">Loss redaman: {lossDb === null ? '-' : `${lossDb} dB`}</p>
-                            </div>
-                        );
-                    })}
-                </div>
-            </div>
-        </div>
-    );
+    </div>;
 }

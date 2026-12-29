@@ -25,10 +25,6 @@ import masterWilayahService from '../../services/masterWilayahService';
 import odpMappingService from '../../services/odpMappingService';
 import OdpSpatialNetworkMap from './OdpSpatialNetworkMap';
 
-const DEFAULT_ODP_COORDINATE = {
-    latitude: -5.632727646,
-    longitude: 105.548014641,
-};
 
 function extractOdpSequence(name, prefix) {
     const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -82,8 +78,8 @@ function OdpMappingPage({ embedded = false, initialOdpFilter = '' }) {
         desa_id: '',
         dusun_id: '',
         alamat_detail: '',
-        latitude: DEFAULT_ODP_COORDINATE.latitude,
-        longitude: DEFAULT_ODP_COORDINATE.longitude,
+        latitude: null,
+        longitude: null,
     });
 
     // View Mode: 'map' (Peta Spasial Jaringan) vs 'table' (Tabel Pelanggan)
@@ -580,8 +576,8 @@ function OdpMappingPage({ embedded = false, initialOdpFilter = '' }) {
                 desa_id: '',
                 dusun_id: '',
                 alamat_detail: '',
-                latitude: DEFAULT_ODP_COORDINATE.latitude,
-                longitude: DEFAULT_ODP_COORDINATE.longitude,
+                latitude: null,
+                longitude: null,
             });
             setDesaOptions([]);
             setDusunOptions([]);
@@ -654,10 +650,7 @@ function OdpMappingPage({ embedded = false, initialOdpFilter = '' }) {
             desa_id: nearest.desa_id ? String(nearest.desa_id) : prev.desa_id,
             dusun_id: nearest.dusun_id ? String(nearest.dusun_id) : prev.dusun_id,
             alamat_detail: prev.alamat_detail || `Dekat ${nearest.nama}${nearest.alamat_detail ? ` (${nearest.alamat_detail})` : ''}`,
-            latitude: prev.latitude ?? nearest.latitude,
-            longitude: prev.longitude ?? nearest.longitude,
         }));
-        setHasMapInteraction(true);
 
         if (nearest.kecamatan_id) {
             await fetchDesaOptions(nearest.kecamatan_id);

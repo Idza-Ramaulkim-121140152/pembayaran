@@ -309,6 +309,12 @@ Route::middleware(['auth', 'track.user.activity'])->group(function () {
     
     // View routes - Return React app view (any authenticated user)
     Route::get('/super-panel', fn() => view('app'))->name('super-panel');
+    Route::get('/topologi', fn() => view('app'))->name('topology');
+    Route::get('/api/topology', [\App\Http\Controllers\TopologyController::class, 'index']);
+    Route::put('/api/topology/{type}/{id}/position', [\App\Http\Controllers\TopologyController::class, 'position'])
+        ->whereIn('type', ['box', 'olt', 'customer'])->whereNumber('id');
+    Route::put('/api/topology/box/{id}/source', [\App\Http\Controllers\TopologyController::class, 'connect'])
+        ->whereNumber('id')->middleware('permission:odp.manage');
     Route::get('/monitoring', fn() => view('app'))->name('monitoring');
     Route::get('/monitoring-maps', fn() => view('app'))->name('monitoring.maps');
     Route::get('/monitoring-genieacs', fn() => view('app'))->name('monitoring.genieacs');

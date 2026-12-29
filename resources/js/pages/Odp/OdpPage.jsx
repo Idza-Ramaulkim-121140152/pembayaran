@@ -276,11 +276,11 @@ function OdpPage({ defaultTab = 'list' }) {
     const [error, setError] = useState(null);
     const [success, setSuccess] = useState(null);
     const [managerError, setManagerError] = useState(null);
-    const [search, setSearch] = useState('');
+    const [search, setSearch] = useState(searchParams.get('q') || '');
     const [customerSearch, setCustomerSearch] = useState('');
     
     // Modal states
-    const [createModal, setCreateModal] = useState(false);
+    const [createModal, setCreateModal] = useState(searchParams.has('tambah'));
     const [editModal, setEditModal] = useState({ open: false, odp: null });
     const [viewModal, setViewModal] = useState({ open: false, odp: null });
     const [deleteModal, setDeleteModal] = useState({ open: false, odp: null });
@@ -765,26 +765,7 @@ function OdpPage({ defaultTab = 'list' }) {
                     </button>
                 </div>
 
-                {activeTab === 'list' && (
-                    <div className="hidden lg:flex items-center gap-2">
-                        <button
-                            type="button"
-                            onClick={() => handleTabChange('mapping')}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 transition"
-                        >
-                            <Sparkles size={14} />
-                            <span>Buka AI Mapping</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => handleTabChange('scanner')}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-cyan-50 text-cyan-700 hover:bg-cyan-100 border border-cyan-200 transition"
-                        >
-                            <QrCode size={14} />
-                            <span>Buka Scanner Port</span>
-                        </button>
-                    </div>
-                )}
+
             </div>
 
             {/* TAB 1: Daftar & Kelola ODP */}
@@ -825,22 +806,18 @@ function OdpPage({ defaultTab = 'list' }) {
                                 ) : (
                                     filteredOdps.map((odp) => (
                                         <div key={odp.id} className="overflow-hidden rounded-[24px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.86),rgba(2,6,23,0.92))] shadow-[0_24px_55px_rgba(2,6,23,0.24)] transition duration-300 hover:-translate-y-1 hover:border-white/15">
-                                            <div className="aspect-video bg-slate-950/80 relative">
-                                                {odp.foto ? (
+                                            {odp.foto && (
                                                     <img 
                                                         src={`/storage/${odp.foto}`} 
                                                         alt={odp.nama}
-                                                        className="w-full h-full object-cover"
+                                                        className="aspect-video w-full object-cover"
                                                     />
-                                                ) : (
-                                                    <div className="w-full h-full flex items-center justify-center">
-                                                        <Image className="h-12 w-12 text-slate-500" />
-                                                    </div>
-                                                )}
-                                            </div>
+                                            )}
                                             
                                             <div className="p-4">
-                                                <h3 className="mb-2 font-semibold text-white">{odp.nama}</h3>
+                                                <Link className="mb-2 block font-semibold text-white hover:underline" to={'/topologi?point=box:' + odp.id}>
+                                                    {odp.nama} · {odp.latitude && odp.longitude ? 'Lihat peta' : 'Tentukan GPS'}
+                                                </Link>
                                                 <div className="space-y-1 text-sm text-slate-300">
                                                     <div className="flex justify-between">
                                                         <span>Rasio Distribusi:</span>

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import { MapPin, Navigation, Network, Sparkles, CheckCircle2, AlertTriangle, Info } from 'lucide-react';
-import { attachSatelliteLayerWithFallback } from '../../utils/leafletTileFallback';
+import { attachTopologyLayers } from '../../utils/leafletTileFallback';
 
 const LAMPUNG_DEFAULT = {
     lat: -5.632727646,
@@ -25,7 +25,7 @@ function toValidCoordinatePair(latitude, longitude) {
 
     if (
         Number.isFinite(lat) &&
-        Number.isFinite(lng) &&
+        Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 &&
         (Math.abs(lat) > 0.0001 || Math.abs(lng) > 0.0001)
     ) {
         return { lat, lng };
@@ -115,34 +115,25 @@ function MapPicker({
     const onLocationChangeRef = useRef(onLocationChange);
     const isInternalUpdateRef = useRef(false);
     const [isLoadingLocation, setIsLoadingLocation] = useState(false);
-    const [usingFallbackTiles, setUsingFallbackTiles] = useState(false);
     const [isMapReady, setIsMapReady] = useState(false);
 
     const defaultCenter = useMemo(() => getDefaultCenter(existingOdps), [existingOdps]);
     const validCoords = toValidCoordinatePair(latitude, longitude);
     const initialCoordinates = validCoords || defaultCenter;
     const initialCoordinatesRef = useRef(initialCoordinates);
-    const [currentLocation, setCurrentLocation] = useState(initialCoordinates);
+    const [currentLocation, setCurrentLocation] = useState(validCoords || { lat: '', lng: '' });
 
     useEffect(() => {
         onLocationChangeRef.current = onLocationChange;
     }, [onLocationChange]);
 
-    // Pre-populate coordinates with network default if currently empty/invalid
-    useEffect(() => {
-        const valid = toValidCoordinatePair(latitude, longitude);
-        if (!valid) {
-            setCurrentLocation(defaultCenter);
-            if (mapInstanceRef.current && markerRef.current) {
-                const newLatLng = L.latLng(defaultCenter.lat, defaultCenter.lng);
-                markerRef.current.setLatLng(newLatLng);
-                mapInstanceRef.current.setView(newLatLng, 15);
-            }
-            if (typeof onLocationChangeRef.current === 'function') {
-                onLocationChangeRef.current(defaultCenter.lat, defaultCenter.lng);
-            }
-        }
-    }, [defaultCenter, latitude, longitude]);
+    // The starting viewport is not a measured position.
+    const updateCoordinate = (key, value) => {
+        const next = { ...currentLocation, [key]: value };
+        setCurrentLocation(next);
+        const pair = toValidCoordinatePair(next.lat, next.lng);
+        onLocationChangeRef.current?.(pair?.lat ?? null, pair?.lng ?? null);
+    };
 
     // Calculate nearest ODP
     const nearestOdp = useMemo(() => {
@@ -179,9 +170,7 @@ function MapPicker({
             zoomControl: true,
         });
 
-        tileFallbackRef.current = attachSatelliteLayerWithFallback(L, map, {
-            onFallback: () => setUsingFallbackTiles(true),
-        });
+        tileFallbackRef.current = attachTopologyLayers(L, map);
 
         const marker = L.marker([startCenter.lat, startCenter.lng], {
             draggable: true,
@@ -323,7 +312,12 @@ function MapPicker({
     // Synchronize marker position from external props (without destroying existing layers or jerking camera if clicked internally)
     useEffect(() => {
         const nextCoordinates = toValidCoordinatePair(latitude, longitude);
-        if (!nextCoordinates || !mapInstanceRef.current || !markerRef.current) return;
+        if (!mapInstanceRef.current || !markerRef.current) return;
+        if (!nextCoordinates) {
+            markerRef.current.remove();
+            return;
+        }
+        markerRef.current.addTo(mapInstanceRef.current);
 
         const currentMarkerPos = markerRef.current.getLatLng();
         const isSame =
@@ -402,6 +396,7 @@ function MapPicker({
                 </div>
             </div>
 
+            {!validCoords && <p className="text-sm text-amber-800">Belum ada titik. Ketuk peta atau gunakan GPS Saya.</p>}
             {showCoordinateInputs && (
                 <div className="grid grid-cols-2 gap-2">
                     <div>
@@ -410,20 +405,7 @@ function MapPicker({
                             type="number"
                             step="any"
                             value={currentLocation.lat}
-                            onChange={(event) => {
-                                const lat = Number(event.target.value);
-                                if (!Number.isFinite(lat)) return;
-
-                                setCurrentLocation((prev) => ({ ...prev, lat }));
-                                if (mapInstanceRef.current && markerRef.current) {
-                                    const newLatLng = L.latLng(lat, currentLocation.lng);
-                                    markerRef.current.setLatLng(newLatLng);
-                                    mapInstanceRef.current.setView(newLatLng, mapInstanceRef.current.getZoom(), { animate: false });
-                                }
-                                if (typeof onLocationChangeRef.current === 'function') {
-                                    onLocationChangeRef.current(lat, currentLocation.lng);
-                                }
-                            }}
+                            onChange={event => updateCoordinate('lat', event.target.value)}
                             className="w-full px-3 py-1.5 text-xs sm:text-sm border border-gray-300 rounded-lg dark:bg-slate-900 dark:border-white/10 dark:text-white"
                             placeholder="-5.632727646"
                         />
@@ -434,20 +416,7 @@ function MapPicker({
                             type="number"
                             step="any"
                             value={currentLocation.lng}
-                            onChange={(event) => {
-                                const lng = Number(event.target.value);
-                                if (!Number.isFinite(lng)) return;
-
-                                setCurrentLocation((prev) => ({ ...prev, lng }));
-                                if (mapInstanceRef.current && markerRef.current) {
-                                    const newLatLng = L.latLng(currentLocation.lat, lng);
-                                    markerRef.current.setLatLng(newLatLng);
-                                    mapInstanceRef.current.setView(newLatLng, mapInstanceRef.current.getZoom(), { animate: false });
-                                }
-                                if (typeof onLocationChangeRef.current === 'function') {
-                                    onLocationChangeRef.current(currentLocation.lat, lng);
-                                }
-                            }}
+                            onChange={event => updateCoordinate('lng', event.target.value)}
                             className="w-full px-3 py-1.5 text-xs sm:text-sm border border-gray-300 rounded-lg dark:bg-slate-900 dark:border-white/10 dark:text-white"
                             placeholder="105.548014641"
                         />
@@ -507,11 +476,6 @@ function MapPicker({
                 className="rounded-xl border border-gray-300 dark:border-white/10 overflow-hidden bg-gray-100 shadow-inner"
             />
 
-            {usingFallbackTiles && (
-                <p className="text-xs text-amber-700">
-                    Tile satelit bermasalah, otomatis dialihkan ke peta standar agar peta tetap tampil.
-                </p>
-            )}
 
             <div className="flex flex-wrap items-center justify-between text-xs text-gray-500 gap-2">
                 <p>💡 Klik pada peta atau drag pin biru untuk menentukan titik ODP baru.</p>

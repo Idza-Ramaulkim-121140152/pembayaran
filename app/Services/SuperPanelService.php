@@ -199,8 +199,8 @@ class SuperPanelService
                 'brand' => $olt->brand,
                 'model' => $olt->model,
                 'host' => $olt->host,
-                'latitude' => (float) ($olt->latitude ?: -5.63272765),
-                'longitude' => (float) ($olt->longitude ?: 105.54801464),
+                'latitude' => $olt->latitude !== null ? (float) $olt->latitude : null,
+                'longitude' => $olt->longitude !== null ? (float) $olt->longitude : null,
                 'location_address' => $olt->location_address,
                 'status' => $olt->last_status ?: 'online',
                 'simulation_mode' => (bool) $olt->simulation_mode,
@@ -260,7 +260,7 @@ class SuperPanelService
 
             if (($parentType === 'odc' || $parentType === 'odp') && $parentId && isset($nodesById[$parentId])) {
                 $parentNode = $nodesById[$parentId];
-                $fromCoords = [(float)$parentNode->latitude, (float)$parentNode->longitude];
+                $fromCoords = $parentNode->latitude && $parentNode->longitude ? [(float)$parentNode->latitude, (float)$parentNode->longitude] : null;
                 $portSuffix = $parentPort ? ($parentPort === 'thru' ? ' (Thru)' : " (Port {$parentPort})") : '';
                 $parentLabel = ($parentNode->device_type === 'odc' ? 'ODC ' : 'ODP ') . ($parentNode->nama ?: $parentNode->name) . $portSuffix;
                 
@@ -277,11 +277,11 @@ class SuperPanelService
                     }
                 }
             } else {
-                $oltNode = $node->olt_id && isset($oltById[$node->olt_id]) ? $oltById[$node->olt_id] : $olts->first();
-                $ponPort = $node->pon_port_id && isset($ponPortsById[$node->pon_port_id]) ? $ponPortsById[$node->pon_port_id] : ($oltNode?->ponPorts?->first());
+                $oltNode = $node->olt_id && isset($oltById[$node->olt_id]) ? $oltById[$node->olt_id] : null;
+                $ponPort = $node->pon_port_id && isset($ponPortsById[$node->pon_port_id]) ? $ponPortsById[$node->pon_port_id] : null;
                 $inputPower = (float) ($ponPort?->tx_power_dbm ?: ($oltNode?->ponPorts?->first()?->tx_power_dbm ?: 10.0));
-                $fromCoords = $oltNode ? [(float)$oltNode->latitude, (float)$oltNode->longitude] : [-5.63272765, 105.54801464];
-                $parentLabel = ($oltNode?->name ?: 'OLT') . ' - ' . ($ponPort?->name ?: 'PON 1');
+                $fromCoords = $oltNode?->latitude && $oltNode->longitude ? [(float)$oltNode->latitude, (float)$oltNode->longitude] : null;
+                $parentLabel = $oltNode ? $oltNode->name . ' - ' . ($ponPort?->name ?: 'PON belum dipilih') : 'Sumber belum dipilih';
             }
 
             $distMeters = 0.0;
@@ -350,8 +350,8 @@ class SuperPanelService
                 'device_type' => $isOdc ? 'odc' : 'odp',
                 'name' => $odp->nama ?: $odp->name,
                 'code' => $odp->code,
-                'latitude' => (float) ($odp->latitude ?: -5.635),
-                'longitude' => (float) ($odp->longitude ?: 105.550),
+                'latitude' => $odp->latitude !== null ? (float) $odp->latitude : null,
+                'longitude' => $odp->longitude !== null ? (float) $odp->longitude : null,
                 'location_address' => $odp->alamat_detail ?: $odp->location_address,
                 'parent_type' => $odp->parent_type ?: 'pon',
                 'parent_id' => $odp->parent_id,
@@ -427,19 +427,6 @@ class SuperPanelService
             ->get();
 
         $customerNodes = $customers->map(function (Customer $customer) use ($nodesById) {
-            $lat = $customer->latitude ? (float) $customer->latitude : null;
-            $long = $customer->longitude ? (float) $customer->longitude : null;
-
-            // If customer has no exact lat/long, slightly offset from their ODP for map rendering
-            if ((!$lat || !$long) && $customer->odpBox) {
-                $odpLat = (float) ($customer->odpBox->latitude ?: -5.635);
-                $odpLong = (float) ($customer->odpBox->longitude ?: 105.550);
-                $seed = ($customer->id * 37) % 360;
-                $angle = deg2rad($seed);
-                $distanceOffset = 0.0003 + (($customer->id % 5) * 0.00015);
-                $lat = $odpLat + ($distanceOffset * cos($angle));
-                $long = $odpLong + ($distanceOffset * sin($angle));
-            }
 
             return [
                 'id' => $customer->id,
@@ -449,8 +436,8 @@ class SuperPanelService
                 'phone' => $customer->phone,
                 'address' => $customer->address,
                 'pppoe_username' => $customer->pppoe_username,
-                'latitude' => $lat ?: -5.635,
-                'longitude' => $long ?: 105.550,
+                'latitude' => $customer->latitude !== null ? (float) $customer->latitude : null,
+                'longitude' => $customer->longitude !== null ? (float) $customer->longitude : null,
                 'is_active' => (bool) $customer->is_active,
                 'odp_id' => $customer->odp_id,
                 'odp_name' => $customer->odpBox?->nama ?: $customer->odpBox?->name,
@@ -472,7 +459,7 @@ class SuperPanelService
         foreach ($customerNodes as $custNode) {
             if ($custNode['odp_id']) {
                 $odpNode = $odpLookupById->get($custNode['odp_id']);
-                if ($odpNode) {
+                if ($odpNode && $odpNode['latitude'] !== null && $odpNode['longitude'] !== null && $custNode['latitude'] !== null && $custNode['longitude'] !== null) {
                     $dropLines[] = [
                         'id' => 'drop_' . $odpNode['id'] . '_' . $custNode['id'],
                         'from_odp_id' => $odpNode['id'],

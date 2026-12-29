@@ -90,3 +90,10 @@ export function attachSatelliteLayerWithFallback(L, map, options = {}) {
         isFallbackActive: () => fallbackActivated,
     };
 }
+
+export function attachTopologyLayers(L, map) {
+    const street = L.tileLayer(OSM_TILE_URL, OSM_OPTIONS).addTo(map);
+    const satellite = L.tileLayer(SATELLITE_TILE_URL, SATELLITE_OPTIONS);
+    const control = L.control.layers({ 'Peta jalan': street, Satelit: satellite }, {}, { collapsed: false }).addTo(map);
+    return { cleanup: () => control.remove() };
+}
