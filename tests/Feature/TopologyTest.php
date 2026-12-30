@@ -103,6 +103,27 @@ class TopologyTest extends TestCase
         $this->assertNull($b->refresh()->cable_path);
     }
 
+    public function test_map_survives_missing_or_partial_cable_migration(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_SUPERADMIN]));
+        $a = Odp::create(['nama' => 'A', 'rasio_distribusi' => '1:8']);
+        $b = Odp::create(['nama' => 'B', 'rasio_distribusi' => '1:8']);
+        $migration = require database_path('migrations/2026_12_30_000001_add_topology_cable_paths.php');
+        $migration->down();
+        $this->getJson('/api/topology')->assertOk()->assertJsonCount(2, 'boxes')
+            ->assertJsonPath('paths_ready', false);
+        $url = "/api/topology/box/{$b->id}";
+        $body = ['source' => 'box', 'id' => $a->id, 'port' => 1];
+        $this->putJson($url.'/source', $body + ['points' => [[-5,105]]])->assertUnprocessable();
+        $this->assertNull($b->refresh()->parent_id);
+        $this->putJson($url.'/source', $body)->assertOk();
+        $this->putJson($url.'/path', ['from' => 'box:'.$a->id, 'points' => []])->assertUnprocessable();
+        \Illuminate\Support\Facades\Schema::table('odps', fn ($table) => $table->json('cable_path')->nullable());
+        $this->getJson('/api/topology')->assertOk()->assertJsonPath('paths_ready', false);
+        $migration->up();
+        $this->getJson('/api/topology')->assertOk()->assertJsonPath('paths_ready', true);
+    }
+
     public function test_position_is_shared_without_guessing_missing_coordinates(): void
     {
         $this->actingAs(User::factory()->create(['role' => User::ROLE_SUPERADMIN]));

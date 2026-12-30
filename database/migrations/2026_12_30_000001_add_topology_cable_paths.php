@@ -9,6 +9,9 @@ return new class extends Migration
     public function up(): void
     {
         foreach (['odps', 'customers'] as $table) {
+            if (Schema::hasColumn($table, 'cable_path')) {
+                continue;
+            }
             Schema::table($table, fn (Blueprint $schema) => $schema->json('cable_path')->nullable());
         }
     }

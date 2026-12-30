@@ -9,6 +9,7 @@ use App\Models\OltPonPort;
 use App\Services\AuditLogService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 class TopologyController extends Controller
@@ -18,11 +19,17 @@ class TopologyController extends Controller
         $user = $request->user();
         abort_unless($user->hasPermission('odp.view') || $user->hasPermission('odp.mapping.view'), 403);
         $canCustomers = $user->hasPermission('customer.view') || $user->hasPermission('odp.mapping.view');
+        // Rolling deployments may have the new PHP code before both columns exist.
+        $boxPaths = Schema::hasColumn('odps', 'cable_path');
+        $customerPaths = Schema::hasColumn('customers', 'cable_path');
         $odps = Odp::query()->select('id', 'nama', 'device_type', 'latitude', 'longitude',
-            'parent_type', 'parent_id', 'parent_port', 'olt_id', 'pon_port_id', 'rasio_distribusi', 'total_ports', 'cable_path')
+            'parent_type', 'parent_id', 'parent_port', 'olt_id', 'pon_port_id', 'rasio_distribusi', 'total_ports')
+            ->when($boxPaths, fn ($query) => $query->addSelect('cable_path'))
             ->orderBy('nama')->toBase()->get();
         $customers = $canCustomers ? Customer::query()->select('id', 'name', 'latitude', 'longitude',
-            'odp_id', 'odp', 'odp_port_number', 'olt_id', 'pon_port_id', 'cable_path')->orderBy('name')->toBase()->get() : [];
+            'odp_id', 'odp', 'odp_port_number', 'olt_id', 'pon_port_id')
+            ->when($customerPaths, fn ($query) => $query->addSelect('cable_path'))
+            ->orderBy('name')->toBase()->get() : [];
 
         foreach ([$odps, $customers] as $rows) {
             foreach ($rows as $row) {
@@ -31,6 +38,7 @@ class TopologyController extends Controller
         }
 
         return response()->json([
+            'paths_ready' => $boxPaths && $customerPaths,
             'boxes' => $odps,
             'customers' => $customers,
             'olts' => MasterOlt::query()->select('id', 'name', 'latitude', 'longitude')->toBase()->get(),
@@ -111,6 +119,12 @@ class TopologyController extends Controller
 
     private function setPath(Odp|Customer $target, string $from, array $input): void
     {
+        if (!array_key_exists('cable_path', $target->getAttributes())) {
+            if (!empty($input['points'])) {
+                throw ValidationException::withMessages(['points' => 'Penyimpanan lintasan belum tersedia. Jalankan migrasi jalur kabel di server.']);
+            }
+            return;
+        }
         if (!isset($input['points']) && ($target->cable_path['from'] ?? null) === $from) {
             return;
         }
@@ -147,6 +161,9 @@ class TopologyController extends Controller
             }
             if ($from !== $input['from']) {
                 throw ValidationException::withMessages(['from' => 'Sumber jalur berubah. Muat ulang peta.']);
+            }
+            if (!array_key_exists('cable_path', $target->getAttributes())) {
+                throw ValidationException::withMessages(['points' => 'Penyimpanan lintasan belum tersedia. Jalankan migrasi jalur kabel di server.']);
             }
             $this->setPath($target, $from, $input);
             $target->save();

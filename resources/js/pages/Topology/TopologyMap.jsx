@@ -6,10 +6,10 @@ import { attachTopologyLayers } from '../../utils/leafletTileFallback';
 
 const colors = { OLT: '#be123c', ODC: '#7c3aed', ODP: '#047857', Pelanggan: '#2563eb' };
 
-export default function TopologyMap({ index, visible, selected, draft, link, connected, via, changePath, editPath, canEdit, busy, onPick, onSelect }) {
+export default function TopologyMap({ index, visible, selected, draft, link, connected, via, changePath, editPath, canEdit, busy, pathsReady, onPick, onSelect }) {
     const from = index.get((link || connected)?.from);
     const to = index.get((link || connected)?.to);
-    const drawing = !!(link && from && to);
+    const drawing = pathsReady && !!(link && from && to);
     const focus = p => p === from || p === to || (!link && !connected && p === selected);
     const element = useRef(null);
     const map = useRef(null);
@@ -42,6 +42,9 @@ export default function TopologyMap({ index, visible, selected, draft, link, con
                 + (editable ? ' · Klik untuk edit' : '');
             line.bindTooltip(hint, {sticky:true});
             if (editable) line.on('click', () => editPath(p));
+        }
+        if (!pathsReady && link && from && to) {
+            L.polyline([from.xy, to.xy], {color:'#1d4ed8', dashArray:'5 5', interactive:false}).addTo(layers);
         }
         if (drawing) {
             const path = [from.xy, ...via, to.xy];

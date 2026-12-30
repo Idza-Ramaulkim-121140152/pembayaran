@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
-import { FaServer, FaUsers, FaCheckCircle, FaTimesCircle, FaSpinner, FaSyncAlt, FaNetworkWired, FaExclamationTriangle, FaSearch } from 'react-icons/fa';
+import { Server, Users, CheckCircle, XCircle, Loader2, RefreshCw, Network, AlertTriangle, Search } from 'lucide-react';
 import ResponsiveDataView from '../components/common/ResponsiveDataView';
 
 const DEFAULT_AREA_MAP = {
@@ -229,7 +229,7 @@ export default function Monitoring() {
     if (loading) {
         return (
             <div className="flex items-center justify-center min-h-screen">
-                <FaSpinner className="w-8 h-8 text-blue-600 animate-spin" />
+                <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
             </div>
         );
     }
@@ -244,7 +244,7 @@ export default function Monitoring() {
                         disabled={refreshing}
                         className="w-full sm:w-auto flex items-center justify-center px-4 py-2 text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
                     >
-                        <FaSyncAlt className={`mr-2 ${refreshing ? 'animate-spin' : ''}`} />
+                        <RefreshCw className={`mr-2 ${refreshing ? 'animate-spin' : ''}`} />
                         {refreshing ? 'Memuat...' : 'Refresh'}
                     </button>
                 </div>
@@ -254,7 +254,7 @@ export default function Monitoring() {
             {error && (
                 <div className="p-4 mb-6 text-red-800 bg-red-100 border border-red-200 rounded-lg">
                     <div className="flex items-center">
-                        <FaExclamationTriangle className="mr-2" />
+                        <AlertTriangle className="mr-2" />
                         <span className="font-semibold">Error Koneksi ke MikroTik:</span>
                     </div>
                     <p className="mt-1">{error}</p>
@@ -273,7 +273,7 @@ export default function Monitoring() {
             {data.error && !error && (
                 <div className="p-4 mb-6 text-yellow-800 bg-yellow-100 border border-yellow-200 rounded-lg">
                     <div className="flex items-center">
-                        <FaExclamationTriangle className="mr-2" />
+                        <AlertTriangle className="mr-2" />
                         <span className="font-semibold">Peringatan:</span>
                     </div>
                     <p className="mt-1">{data.error}</p>
@@ -284,7 +284,7 @@ export default function Monitoring() {
                 <div className="mb-6 bg-white rounded-lg shadow-md">
                     <div className="p-6 border-b border-gray-200">
                         <h2 className="flex items-center text-xl font-semibold text-gray-800">
-                            <FaNetworkWired className="mr-2" />
+                            <Network className="mr-2" />
                             Summary Per Daerah
                         </h2>
                     </div>
@@ -319,7 +319,7 @@ export default function Monitoring() {
             {data.serverInfo && (
                 <div className="p-6 mb-6 bg-white rounded-lg shadow-md">
                     <h2 className="flex items-center mb-4 text-xl font-semibold text-gray-800">
-                        <FaServer className="mr-2" />
+                        <Server className="mr-2" />
                         Informasi Server MikroTik
                     </h2>
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -388,7 +388,7 @@ export default function Monitoring() {
                                 <p className="text-3xl font-bold text-blue-600">{data.summary.total_customers}</p>
                                 <p className="text-xs text-gray-500">dengan PPPoE</p>
                             </div>
-                            <FaUsers className="w-12 h-12 text-blue-600 opacity-20" />
+                            <Users className="w-12 h-12 text-blue-600 opacity-20" />
                         </div>
                     </div>
 
@@ -399,7 +399,7 @@ export default function Monitoring() {
                                 <p className="text-3xl font-bold text-green-600">{data.summary.online_customers}</p>
                                 <p className="text-xs text-gray-500">{data.summary.online_percentage}%</p>
                             </div>
-                            <FaCheckCircle className="w-12 h-12 text-green-600 opacity-20" />
+                            <CheckCircle className="w-12 h-12 text-green-600 opacity-20" />
                         </div>
                     </div>
 
@@ -410,7 +410,7 @@ export default function Monitoring() {
                                 <p className="text-3xl font-bold text-red-600">{data.summary.offline_customers}</p>
                                 <p className="text-xs text-gray-500">tidak terkoneksi</p>
                             </div>
-                            <FaTimesCircle className="w-12 h-12 text-red-600 opacity-20" />
+                            <XCircle className="w-12 h-12 text-red-600 opacity-20" />
                         </div>
                     </div>
 
@@ -421,7 +421,7 @@ export default function Monitoring() {
                                 <p className="text-3xl font-bold text-purple-600">{data.summary.total_mikrotik_connections}</p>
                                 <p className="text-xs text-gray-500">koneksi aktif</p>
                             </div>
-                            <FaNetworkWired className="w-12 h-12 text-purple-600 opacity-20" />
+                            <Network className="w-12 h-12 text-purple-600 opacity-20" />
                         </div>
                     </div>
 
@@ -432,7 +432,7 @@ export default function Monitoring() {
                                 <p className="text-3xl font-bold text-yellow-600">{data.summary.unmatched_connections || 0}</p>
                                 <p className="text-xs text-gray-500">online di MikroTik</p>
                             </div>
-                            <FaExclamationTriangle className="w-12 h-12 text-yellow-600 opacity-20" />
+                            <AlertTriangle className="w-12 h-12 text-yellow-600 opacity-20" />
                         </div>
                     </div>
                 </div>
@@ -441,13 +441,13 @@ export default function Monitoring() {
             <div className="bg-white rounded-lg shadow-md">
                 <div className="p-6 border-b border-gray-200">
                     <h2 className="flex items-center mb-4 text-xl font-semibold text-gray-800">
-                        <FaNetworkWired className="mr-2" />
+                        <Network className="mr-2" />
                         Koneksi PPPoE Aktif
                     </h2>
 
                     <div className="mb-4">
                         <div className="relative">
-                            <FaSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
+                            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
                             <input
                                 type="text"
                                 placeholder="Cari username, nama, alamat, MAC, telepon, paket..."
