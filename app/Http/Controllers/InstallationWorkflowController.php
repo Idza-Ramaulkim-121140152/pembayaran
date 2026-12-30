@@ -88,7 +88,7 @@ class InstallationWorkflowController extends Controller
             'lead_id' => 'nullable|integer|exists:installation_leads,id',
             'customer_id' => 'nullable|integer|exists:customers,id',
             'assigned_to' => 'nullable|integer|exists:users,id',
-            'odp_id' => 'nullable|integer|exists:odps,id',
+            'odp_id' => 'nullable|integer|exists:odps,id,device_type,odp',
             'scheduled_at' => 'nullable|date',
             'status' => 'nullable|in:new,scheduled,in_progress,waiting_activation,completed,cancelled',
             'meta' => 'nullable|array',

@@ -20,6 +20,7 @@ class OdpPortService
      */
     public function getNextAvailablePort(Odp $odp, ?int $excludeCustomerId = null): ?int
     {
+        $odp->ensureCustomerAccess();
         $capacity = (int) ($odp->port_capacity ?: ($odp->total_ports ?: 8));
         if ($capacity <= 0) {
             $capacity = 8;
@@ -78,6 +79,7 @@ class OdpPortService
      */
     public function autoAssignCustomer(Customer $customer, Odp $odp): ?int
     {
+        $odp->ensureCustomerAccess();
         $capacity = (int) ($odp->port_capacity ?: ($odp->total_ports ?: 8));
 
         // Sync ODP info
@@ -122,6 +124,7 @@ class OdpPortService
      */
     public function autoAssignOdpPorts(Odp $odp): array
     {
+        $odp->ensureCustomerAccess();
         $capacity = (int) ($odp->port_capacity ?: ($odp->total_ports ?: 8));
         if ($capacity <= 0) {
             $capacity = 8;
@@ -229,7 +232,7 @@ class OdpPortService
     public function autoAssignAllOdpPorts(): array
     {
         // First sync any customers where odp_id is null but odp name matches an ODP
-        $odpMap = Odp::query()->pluck('id', 'nama');
+        $odpMap = Odp::forCustomers()->pluck('id', 'nama');
         Customer::query()
             ->whereNull('odp_id')
             ->whereNotNull('odp')
@@ -250,7 +253,7 @@ class OdpPortService
             ->distinct()
             ->pluck('odp_id');
 
-        $odps = Odp::query()->whereIn('id', $odpIds)->get();
+        $odps = Odp::forCustomers()->whereIn('id', $odpIds)->get();
 
         $totalAssigned = 0;
         $totalFailed = 0;

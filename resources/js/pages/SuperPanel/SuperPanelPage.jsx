@@ -1475,7 +1475,7 @@ export default function SuperPanelPage() {
                             if (line.from_type === 'pon' && (!line.olt_id || line.olt_id === olt.id)) {
                                 const latlngs = polyline.getLatLngs();
                                 if (latlngs.length >= 2) {
-                                    polyline.setLatLngs([newPos, latlngs[1]]);
+                                    polyline.setLatLngs([newPos, ...latlngs.slice(1)]);
                                 }
                             }
                         });
@@ -1576,13 +1576,13 @@ export default function SuperPanelPage() {
                             if (line.to_id === odc.id) {
                                 const latlngs = polyline.getLatLngs();
                                 if (latlngs.length >= 2) {
-                                    polyline.setLatLngs([latlngs[0], newPos]);
+                                    polyline.setLatLngs([...latlngs.slice(0,-1), newPos]);
                                 }
                             }
                             if ((line.from_type === 'odc' || line.from_type === 'odp') && line.from_id === odc.id) {
                                 const latlngs = polyline.getLatLngs();
                                 if (latlngs.length >= 2) {
-                                    polyline.setLatLngs([newPos, latlngs[1]]);
+                                    polyline.setLatLngs([newPos, ...latlngs.slice(1)]);
                                 }
                             }
                         });
@@ -1591,7 +1591,7 @@ export default function SuperPanelPage() {
                             if (drop.from_odp_id === odc.id) {
                                 const latlngs = polyline.getLatLngs();
                                 if (latlngs.length >= 2) {
-                                    polyline.setLatLngs([newPos, latlngs[1]]);
+                                    polyline.setLatLngs([newPos, ...latlngs.slice(1)]);
                                 }
                             }
                         });
@@ -1696,13 +1696,13 @@ export default function SuperPanelPage() {
                             if (line.to_id === odp.id) {
                                 const latlngs = polyline.getLatLngs();
                                 if (latlngs.length >= 2) {
-                                    polyline.setLatLngs([latlngs[0], newPos]);
+                                    polyline.setLatLngs([...latlngs.slice(0,-1), newPos]);
                                 }
                             }
                             if ((line.from_type === 'odp' || line.from_type === 'odc') && line.from_id === odp.id) {
                                 const latlngs = polyline.getLatLngs();
                                 if (latlngs.length >= 2) {
-                                    polyline.setLatLngs([newPos, latlngs[1]]);
+                                    polyline.setLatLngs([newPos, ...latlngs.slice(1)]);
                                 }
                             }
                         });
@@ -1711,7 +1711,7 @@ export default function SuperPanelPage() {
                             if (drop.from_odp_id === odp.id) {
                                 const latlngs = polyline.getLatLngs();
                                 if (latlngs.length >= 2) {
-                                    polyline.setLatLngs([newPos, latlngs[1]]);
+                                    polyline.setLatLngs([newPos, ...latlngs.slice(1)]);
                                 }
                             }
                         });
@@ -1828,7 +1828,7 @@ export default function SuperPanelPage() {
                             if (drop.to_customer_id === cust.id) {
                                 const latlngs = polyline.getLatLngs();
                                 if (latlngs.length >= 2) {
-                                    polyline.setLatLngs([latlngs[0], newPos]);
+                                    polyline.setLatLngs([...latlngs.slice(0,-1), newPos]);
                                 }
                             }
                         });
@@ -2009,7 +2009,7 @@ export default function SuperPanelPage() {
             const payload = {
                 ...editOdpForm,
                 parent_id: editOdpForm.parent_id ? parseInt(editOdpForm.parent_id, 10) : null,
-                parent_port: editOdpForm.parent_type === 'odp' ? (editOdpForm.parent_port || null) : null,
+                parent_port: ['odp', 'odc'].includes(editOdpForm.parent_type) ? (editOdpForm.parent_port || null) : null,
                 total_ports: parseInt(editOdpForm.total_ports, 10) || (editOdpForm.device_type === 'odc' ? 24 : 8),
                 olt_id: editOdpForm.olt_id ? parseInt(editOdpForm.olt_id, 10) : null,
                 pon_port_id: editOdpForm.pon_port_id ? parseInt(editOdpForm.pon_port_id, 10) : null,

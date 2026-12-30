@@ -171,7 +171,7 @@ class SuperPanelController extends Controller
         $validated = $request->validate([
             'olt_id' => 'nullable|integer|exists:master_olts,id',
             'pon_port_id' => 'nullable|integer|exists:olt_pon_ports,id',
-            'odp_id' => 'nullable|integer|exists:odps,id',
+            'odp_id' => 'nullable|integer|exists:odps,id,device_type,odp',
             'odp_port_number' => 'nullable|integer|min:1|max:64',
             'dropcore_cable_length_meters' => 'nullable|integer|min:1|max:5000',
             'latitude' => 'nullable|numeric',

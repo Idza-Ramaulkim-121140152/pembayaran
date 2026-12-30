@@ -9,6 +9,18 @@ class Customer extends Model
 {
     use SoftDeletes;
 
+    protected static function booted(): void
+    {
+        static::saving(function (Customer $customer) {
+            if (!$customer->isDirty(['odp_id', 'odp', 'odp_port_number'])) return;
+            if ($customer->odp_id) {
+                Odp::find($customer->odp_id)?->ensureCustomerAccess();
+            } elseif ($customer->odp) {
+                Odp::where('nama', $customer->odp)->first()?->ensureCustomerAccess();
+            }
+        });
+    }
+
     protected $fillable = [
         'name', 'area_code', 'phone', 'email', 'due_date', 'is_active',
         'billing_auto_disabled',
@@ -27,6 +39,7 @@ class Customer extends Model
     ];
 
     protected $casts = [
+        'cable_path' => 'array',
         'is_active' => 'boolean',
         'billing_auto_disabled' => 'boolean',
         'due_date' => 'date:Y-m-d',
@@ -52,7 +65,7 @@ class Customer extends Model
     ];
 
     protected $appends = ['nama', 'alamat', 'no_telp', 'user_pppoe', 'paket', 'harga', 'tanggal_jatuh_tempo', 'wilayah_lengkap', 'odp_full_text', 'foto_depan_rumah'];
-    protected $hidden = ['home_router_password', 'mobile_password'];
+    protected $hidden = ['cable_path', 'home_router_password', 'mobile_password'];
 
     public function getWilayahLengkapAttribute(): string
     {

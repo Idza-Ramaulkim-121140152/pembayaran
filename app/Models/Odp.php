@@ -9,6 +9,31 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class Odp extends Model
 {
+    protected static function booted(): void
+    {
+        static::updating(function (Odp $box) {
+            if ($box->isDirty('device_type') && $box->is_odc && Customer::where('odp_id', $box->id)->exists()) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'device_type' => 'Pindahkan pelanggan ke ODP lain sebelum mengubah titik menjadi ODC.',
+                ]);
+            }
+        });
+    }
+
+    public function scopeForCustomers($query)
+    {
+        return $query->where('device_type', 'odp');
+    }
+
+    public function ensureCustomerAccess(): void
+    {
+        if ($this->is_odc) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'odp_id' => 'ODC hanya untuk jalur distribusi. Pilih ODP untuk pelanggan.',
+            ]);
+        }
+    }
+
     protected $fillable = [
         'nama',
         'device_type',
@@ -32,6 +57,8 @@ class Odp extends Model
         'schematic_data',
     ];
 
+    protected $hidden = ['cable_path'];
+
     protected $appends = [
         'name',
         'location_address',
@@ -40,6 +67,7 @@ class Odp extends Model
     ];
 
     protected $casts = [
+        'cable_path' => 'array',
         'latitude' => 'decimal:8',
         'longitude' => 'decimal:8',
         'total_ports' => 'integer',

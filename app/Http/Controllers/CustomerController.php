@@ -325,7 +325,7 @@ class CustomerController extends Controller
     public function edit($customerId)
     {
         $customer = Customer::findOrFail($customerId);
-        $odps = \App\Models\Odp::orderBy('nama')->get();
+        $odps = \App\Models\Odp::forCustomers()->orderBy('nama')->get();
         return view('customers.edit', compact('customer', 'odps'));
     }
 
@@ -367,7 +367,7 @@ class CustomerController extends Controller
 
     public function create()
     {
-        $odps = \App\Models\Odp::orderBy('nama')->get();
+        $odps = \App\Models\Odp::forCustomers()->orderBy('nama')->get();
         return view('customers.create', compact('odps'));
     }
 
@@ -1028,7 +1028,7 @@ class CustomerController extends Controller
             'custom_package' => 'nullable|string',
             'pppoe_username' => 'nullable|string|max:64',
             'odp' => 'nullable|string|max:64',
-            'odp_id' => 'nullable|integer|exists:odps,id',
+            'odp_id' => 'nullable|integer|exists:odps,id,device_type,odp',
             'phone' => 'nullable|string|max:20',
             'installation_fee' => 'nullable|numeric',
             'email' => 'nullable|email',

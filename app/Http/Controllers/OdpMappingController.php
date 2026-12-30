@@ -30,7 +30,7 @@ class OdpMappingController extends Controller
 
         $validated = $request->validate([
             'search' => 'nullable|string|max:100',
-            'odp_id' => 'nullable|integer|exists:odps,id',
+            'odp_id' => 'nullable|integer|exists:odps,id,device_type,odp',
             'status' => 'nullable|in:assigned,unassigned,mismatch',
             'per_page' => 'nullable|integer|min:10|max:200',
         ]);
@@ -97,12 +97,12 @@ class OdpMappingController extends Controller
         $validated = $request->validate([
             'customer_ids' => 'required|array|min:1',
             'customer_ids.*' => 'integer|exists:customers,id',
-            'odp_id' => 'required|integer|exists:odps,id',
+            'odp_id' => 'required|integer|exists:odps,id,device_type,odp',
             'force_reassign' => 'nullable|boolean',
             'reason' => 'nullable|string|max:255',
         ]);
 
-        $odp = Odp::query()->findOrFail((int) $validated['odp_id']);
+        $odp = Odp::forCustomers()->findOrFail((int) $validated['odp_id']);
         $forceReassign = (bool) ($validated['force_reassign'] ?? false);
 
         $customers = Customer::query()->whereIn('id', $validated['customer_ids'])->get();
@@ -210,7 +210,7 @@ class OdpMappingController extends Controller
 
         $scope = (string) ($validated['scope'] ?? '');
 
-        $query = Odp::query();
+        $query = Odp::forCustomers();
         if (!empty($validated['desa_id'])) {
             $query->where('desa_id', (int) $validated['desa_id']);
             if ($scope === 'dusun' && !empty($validated['dusun_id'])) {
@@ -243,7 +243,7 @@ class OdpMappingController extends Controller
             return response()->json(['message' => 'Feature nonaktif.'], 404);
         }
 
-        $odpsByName = Odp::query()->pluck('id', 'nama');
+        $odpsByName = Odp::forCustomers()->pluck('id', 'nama');
         $updated = 0;
         $mismatch = 0;
 
@@ -332,7 +332,7 @@ class OdpMappingController extends Controller
         $validated = $request->validate([
             'assignments' => 'required|array|min:1',
             'assignments.*.customer_id' => 'required|integer|exists:customers,id',
-            'assignments.*.odp_id' => 'required|integer|exists:odps,id',
+            'assignments.*.odp_id' => 'required|integer|exists:odps,id,device_type,odp',
         ]);
 
         $userId = auth()->id() ?? 1;

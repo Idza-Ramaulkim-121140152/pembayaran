@@ -44,7 +44,7 @@ class SuperPanelService
         $onlineOnus = OltOnu::query()->where('status', 'online')->count();
 
         // 2. ODP & Port Stock Matrix Summary
-        $odps = Odp::query()->with('customers')->get();
+        $odps = Odp::forCustomers()->with('customers')->get();
         $totalOdps = $odps->count();
         $totalPortCapacity = 0;
         $totalUsedPorts = 0;
@@ -284,9 +284,15 @@ class SuperPanelService
                 $parentLabel = $oltNode ? $oltNode->name . ' - ' . ($ponPort?->name ?: 'PON belum dipilih') : 'Sumber belum dipilih';
             }
 
+            $sourceKey = $parentNode ? 'box:'.$parentNode->id : 'olt:'.$node->olt_id;
+            $via = ($node->cable_path['from'] ?? null) === $sourceKey ? $node->cable_path['points'] : [];
             $distMeters = 0.0;
             if ($fromCoords && $node->latitude && $node->longitude) {
-                $distMeters = OpticalRatioCalculator::computeDistanceMeters($fromCoords[0], $fromCoords[1], (float)$node->latitude, (float)$node->longitude);
+                $last = $fromCoords;
+                foreach ([...$via, [(float)$node->latitude, (float)$node->longitude]] as $point) {
+                    $distMeters += OpticalRatioCalculator::computeDistanceMeters(...$last, ...$point);
+                    $last = $point;
+                }
             }
 
             $opticalCalc = OpticalRatioCalculator::calculateHop(
@@ -301,6 +307,7 @@ class SuperPanelService
                 'parent_node' => $parentNode,
                 'parent_label' => $parentLabel,
                 'from_coords' => $fromCoords,
+                'via' => $via,
                 'distance_meters' => $distMeters,
                 'optical_calc' => $opticalCalc,
             ];
@@ -415,6 +422,7 @@ class SuperPanelService
                     'optical_calc' => $optCalc,
                     'coordinates' => [
                         $computed['from_coords'],
+                        ...$computed['via'],
                         [(float)$odp->latitude, (float)$odp->longitude],
                     ],
                 ];
@@ -426,6 +434,7 @@ class SuperPanelService
             ->with(['odpBox', 'olt', 'ponPort', 'onu', 'package'])
             ->get();
 
+        $dropPaths = $customers->keyBy('id');
         $customerNodes = $customers->map(function (Customer $customer) use ($nodesById) {
 
             return [
@@ -460,6 +469,8 @@ class SuperPanelService
             if ($custNode['odp_id']) {
                 $odpNode = $odpLookupById->get($custNode['odp_id']);
                 if ($odpNode && $odpNode['latitude'] !== null && $odpNode['longitude'] !== null && $custNode['latitude'] !== null && $custNode['longitude'] !== null) {
+                    $path = $dropPaths[$custNode['id']]->cable_path;
+                    $via = ($path['from'] ?? null) === 'box:'.$odpNode['id'] ? $path['points'] : [];
                     $dropLines[] = [
                         'id' => 'drop_' . $odpNode['id'] . '_' . $custNode['id'],
                         'from_odp_id' => $odpNode['id'],
@@ -471,6 +482,7 @@ class SuperPanelService
                         'is_active' => $custNode['is_active'],
                         'coordinates' => [
                             [$odpNode['latitude'], $odpNode['longitude']],
+                            ...$via,
                             [$custNode['latitude'], $custNode['longitude']],
                         ],
                     ];
@@ -498,7 +510,7 @@ class SuperPanelService
      */
     public function getOdpStockMatrix(array $filters = []): array
     {
-        $query = Odp::query()
+        $query = Odp::forCustomers()
             ->with([
                 'olt',
                 'ponPort',
@@ -1368,7 +1380,7 @@ class SuperPanelService
         if (array_key_exists('parent_port', $data)) {
             $odp->parent_port = !empty($data['parent_port']) ? (string) $data['parent_port'] : null;
         }
-        if ($odp->parent_type !== 'odp') {
+        if (!in_array($odp->parent_type, ['odp', 'odc'], true)) {
             $odp->parent_port = null;
         }
 

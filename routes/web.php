@@ -311,8 +311,14 @@ Route::middleware(['auth', 'track.user.activity'])->group(function () {
     Route::get('/super-panel', fn() => view('app'))->name('super-panel');
     Route::get('/topologi', fn() => view('app'))->name('topology');
     Route::get('/api/topology', [\App\Http\Controllers\TopologyController::class, 'index']);
+    Route::post('/api/topology/boxes', [\App\Http\Controllers\TopologyController::class, 'store'])
+        ->middleware('permission:odp.manage');
     Route::put('/api/topology/{type}/{id}/position', [\App\Http\Controllers\TopologyController::class, 'position'])
         ->whereIn('type', ['box', 'olt', 'customer'])->whereNumber('id');
+    Route::put('/api/topology/{type}/{id}/path', [\App\Http\Controllers\TopologyController::class, 'path'])
+        ->whereIn('type', ['box', 'customer'])->whereNumber('id')->middleware('permission:odp.manage');
+    Route::put('/api/topology/customer/{id}/source', [\App\Http\Controllers\TopologyController::class, 'connectCustomer'])
+        ->whereNumber('id')->middleware('permission:odp.manage');
     Route::put('/api/topology/box/{id}/source', [\App\Http\Controllers\TopologyController::class, 'connect'])
         ->whereNumber('id')->middleware('permission:odp.manage');
     Route::get('/monitoring', fn() => view('app'))->name('monitoring');

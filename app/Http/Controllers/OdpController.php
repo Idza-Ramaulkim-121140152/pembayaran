@@ -25,7 +25,7 @@ class OdpController extends Controller
 
     public function index()
     {
-        $odps = Odp::with(['kecamatan:id,name,code', 'desa:id,name,code', 'dusun:id,name,code'])
+        $odps = Odp::forCustomers()->with(['kecamatan:id,name,code', 'desa:id,name,code', 'dusun:id,name,code'])
             ->withCount(['customers'])
             ->orderBy('nama')
             ->get();
@@ -112,7 +112,7 @@ class OdpController extends Controller
     // API Methods for React
     public function apiIndex()
     {
-        $odps = Odp::with(['kecamatan:id,name,code', 'desa:id,name,code', 'dusun:id,name,code'])
+        $odps = Odp::forCustomers()->with(['kecamatan:id,name,code', 'desa:id,name,code', 'dusun:id,name,code'])
             ->withCount(['customers'])
             ->orderBy('nama')
             ->get();
@@ -128,7 +128,7 @@ class OdpController extends Controller
         if ($rawLat !== null && $rawLng !== null && (! $request->filled('desa_id') || ! $request->filled('dusun_id'))) {
             $latVal = (float) $rawLat;
             $lngVal = (float) $rawLng;
-            $candidateOdps = Odp::query()
+            $candidateOdps = Odp::forCustomers()
                 ->whereNotNull('desa_id')
                 ->whereNotNull('dusun_id')
                 ->whereNotNull('latitude')
@@ -359,6 +359,7 @@ class OdpController extends Controller
 
     public function apiAttachCustomer(Request $request, Odp $odp)
     {
+        $odp->ensureCustomerAccess();
         $validated = $request->validate([
             'customer_id' => 'required|integer|exists:customers,id',
         ]);
@@ -437,6 +438,7 @@ class OdpController extends Controller
      */
     public function apiPortsSummary(Odp $odp)
     {
+        $odp->ensureCustomerAccess();
         try {
             $odp->load([
                 'kecamatan:id,name,code',
@@ -611,6 +613,7 @@ class OdpController extends Controller
      */
     public function apiAssignPort(Request $request, Odp $odp)
     {
+        $odp->ensureCustomerAccess();
         $validated = $request->validate([
             'customer_id' => 'required|integer|exists:customers,id',
             'port_number' => 'required|integer|min:1|max:' . $odp->port_capacity,
@@ -697,6 +700,7 @@ class OdpController extends Controller
      */
     public function apiSwapPort(Request $request, Odp $odp)
     {
+        $odp->ensureCustomerAccess();
         $validated = $request->validate([
             'from_port' => 'required|integer|min:1|max:' . $odp->port_capacity,
             'to_port' => 'required|integer|min:1|max:' . $odp->port_capacity,
@@ -740,6 +744,7 @@ class OdpController extends Controller
      */
     public function apiAutoAssignPorts(Odp $odp)
     {
+        $odp->ensureCustomerAccess();
         $result = $this->odpPortService->autoAssignOdpPorts($odp);
 
         return response()->json([

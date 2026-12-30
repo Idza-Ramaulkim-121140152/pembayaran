@@ -30,7 +30,7 @@ class OdpAiSuggestionService
             : ($status === null || $status === 'all' || $status === 'spatial_anomaly');
 
         // 1. Fetch all active ODPs with customer counts
-        $odps = Odp::query()
+        $odps = Odp::forCustomers()
             ->withCount('customers')
             ->get([
                 'id',
@@ -502,7 +502,7 @@ class OdpAiSuggestionService
                 }
 
                 if (!isset($odpCache[$odpId])) {
-                    $odpCache[$odpId] = Odp::query()->find($odpId);
+                    $odpCache[$odpId] = Odp::forCustomers()->find($odpId);
                 }
 
                 $odp = $odpCache[$odpId];
