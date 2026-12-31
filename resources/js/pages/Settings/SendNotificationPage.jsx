@@ -559,6 +559,7 @@ function SendNotificationPage() {
     };
 
     const handleScanAreaOutagesNow = async () => {
+        if (!window.confirm('Kirim ulang peringatan gangguan yang masih terdeteksi ke tujuan otomatis, tanpa menunggu jeda pengiriman?')) return;
         setAreaScanning(true);
         setAreaScanResult(null);
         try {
@@ -661,7 +662,7 @@ function SendNotificationPage() {
                         className="w-full sm:w-auto flex items-center justify-center gap-2 px-3 py-2 text-sm bg-orange-50 text-orange-700 rounded-lg hover:bg-orange-100 border border-orange-200 transition font-medium"
                     >
                         <ShieldAlert size={16} />
-                        Peringatan Gangguan Area (Pemilik)
+                        Peringatan Gangguan Area
                     </button>
                     <button
                         onClick={() => { setShowTestModal(true); setTestResult(null); }}
@@ -1382,7 +1383,8 @@ function SendNotificationPage() {
                                             Pengaturan Peringatan Gangguan Area
                                         </h3>
                                         <p className="text-xs text-gray-500">
-                                            Peringatan otomatis hanya untuk pemilik. {areaSettings.owner_configured ? 'Nomor pemilik sudah diatur.' : 'Pengiriman nonaktif. Isi NOC_OWNER_WHATSAPP pada server.'}
+                                            {areaSettings.auto_group_name ? 'Grup otomatis: ' + areaSettings.auto_group_name + '. ' : 'Grup otomatis belum diaktifkan. '}
+                                            {areaSettings.owner_configured ? 'Nomor pribadi pemilik sudah diatur.' : 'Nomor pribadi pemilik belum diatur.'}
                                         </p>
                                     </div>
                                 </div>
@@ -1639,7 +1641,7 @@ function SendNotificationPage() {
                                             ) : (
                                                 <div className="p-2.5 bg-amber-50/70 border border-dashed border-amber-300 rounded-xl flex items-center gap-2 text-xs text-amber-800">
                                                     <AlertCircle size={14} className="text-amber-600 flex-shrink-0" />
-                                                    <span>Pemilihan grup hanya untuk uji kirim manual.</span>
+                                                    <span>Pilihan uji tidak mengubah grup otomatis yang dikunci di server.</span>
                                                 </div>
                                             )}
                                         </div>
@@ -1741,7 +1743,7 @@ function SendNotificationPage() {
                                                     ) : (
                                                         <>
                                                             <Radio size={13} />
-                                                            Scan Sekarang
+                                                            Pindai dan kirim ulang
                                                         </>
                                                     )}
                                                 </button>
@@ -1752,7 +1754,7 @@ function SendNotificationPage() {
                                                 <div className="mt-3 p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
                                                     <div className="flex items-center justify-between text-xs">
                                                         <span className="font-semibold text-slate-800">
-                                                            Hasil Scan: {areaScanResult.status === 'success' ? 'Sukses' : areaScanResult.message}
+                                                            Hasil Scan: {areaScanResult.group_alerts_failed ? 'Pesan grup belum terkonfirmasi' : areaScanResult.status === 'success' ? 'Sukses' : areaScanResult.message}
                                                         </span>
                                                         <span className="text-slate-500">
                                                             {areaScanResult.scanned_at ? new Date(areaScanResult.scanned_at).toLocaleTimeString('id-ID') : ''}

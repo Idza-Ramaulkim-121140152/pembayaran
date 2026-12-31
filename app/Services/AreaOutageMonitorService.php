@@ -18,6 +18,9 @@ use Illuminate\Support\Str;
 
 class AreaOutageMonitorService
 {
+    // Independent of the editable manual test destination.
+    public const SETTING_AUTO_GROUP = 'area_outage_auto_group';
+
     public const SETTING_ENABLED = 'area_outage_alert_enabled';
     public const SETTING_GROUP_ID = 'area_outage_alert_group_id';
     public const SETTING_GROUP_NAME = 'area_outage_alert_group_name';
@@ -190,7 +193,12 @@ class AreaOutageMonitorService
         $groupId = SiteSetting::get(self::SETTING_GROUP_ID, null);
         $groupName = SiteSetting::get(self::SETTING_GROUP_NAME, null);
 
+        $auto = json_decode((string) SiteSetting::get(self::SETTING_AUTO_GROUP), true);
+        $valid = self::validGroupId($auto['id'] ?? null) && is_string($auto['name'] ?? null);
+
         return [
+            'auto_group_name' => $valid ? $auto['name'] : null,
+            'auto_group_id' => $valid ? $auto['id'] : null,
             'enabled' => filter_var($enabled, FILTER_VALIDATE_BOOLEAN),
             'threshold_percent' => $threshold > 0 ? $threshold : self::DEFAULT_THRESHOLD,
             'min_customers' => $minCust > 0 ? $minCust : self::DEFAULT_MIN_CUSTOMERS,
@@ -372,6 +380,33 @@ class AreaOutageMonitorService
             }
         }
 
+        return $this->processAreas($areas, $settings, $customers->count(), $forceAlert);
+    }
+
+    public static function validGroupId(mixed $id): bool
+    {
+        return is_string($id) && strlen($id) <= 100 && preg_match('/^[0-9]+(?:-[0-9]+)?@g\.us$/D', $id) === 1;
+    }
+
+    private function sendAreaGroup(string $id, string $message): bool
+    {
+        try {
+            $response = app(WhatsAppGatewayService::class)->send($id, $message, null, 30);
+            if ($response->successful() && $response->json('success') === true) {
+                return true;
+            }
+        } catch (\Throwable) {
+            // Do not log the gateway payload or recipient.
+        }
+        Log::warning('Gateway belum mengonfirmasi peringatan grup gangguan area.');
+
+        return false;
+    }
+
+    protected function processAreas(array $areas, array $settings, int $customerCount, bool $forceAlert): array
+    {
+        $groupId = $settings['auto_group_id'];
+        $groupSent = $groupFailed = 0;
         $thresholdPercent = $settings['threshold_percent'];
         $minCustomers = $settings['min_customers'];
         $cooldownMinutes = $settings['cooldown_minutes'];
@@ -403,15 +438,17 @@ class AreaOutageMonitorService
                 $recentIncident = AreaOutageIncident::query()
                     ->where('area_code', $code)
                     ->where('alerted_at', '>=', now()->subMinutes($cooldownMinutes))
-                    ->first();
+                    ->latest('id')->first();
 
-                if (!$recentIncident || $forceAlert) {
+                $new = !$recentIncident || $forceAlert;
+                $incident = $recentIncident;
+                if (!$new && (!$groupId || $incident->target_group_id || $incident->status !== 'detected')) {
+                    continue;
+                }
+                $now = now();
+                $diagnostic = $this->analyzeIncidentDiagnostic($code, $data, $areas);
+                if ($new) {
                     $token = Str::random(32);
-                    $now = now();
-
-                    // Analisis diagnostik penyebab gangguan (Kabel Putus vs Mati Lampu PLN)
-                    $diagnostic = $this->analyzeIncidentDiagnostic($code, $data, $areas);
-
                     /** @var AreaOutageIncident $incident */
                     $incident = AreaOutageIncident::create([
                         'token' => $token,
@@ -426,17 +463,29 @@ class AreaOutageMonitorService
                         'alerted_at' => $now,
                     ]);
 
-                    // Format pesan WhatsApp dengan AI Advisor
-                    $actionUrl = $incident->action_url;
-                    $message = $this->buildWhatsAppAlertMessage($code, $total, $activeCount, $inactiveCount, $inactivePercent, $now, $actionUrl, $diagnostic);
-                    if ($channel->number()) {
-                        $message .= "\n".NocMapLink::create('Gangguan wilayah '.$code, $data['inactive_customers']);
-                    }
+                }
 
-                    if ($channel->send($message)) {
-                        $sent++;
-                        $incident->alert_message_sent = $message;
+                // Retry only unconfirmed group delivery while this area still exceeds the threshold.
+                if ($groupId) {
+                    $summary = $this->buildWhatsAppAlertMessage($code, $total, $activeCount, $inactiveCount, $inactivePercent, $now, null, $diagnostic);
+                    if ($this->sendAreaGroup($groupId, $summary)) {
+                        $incident->target_group_id = $groupId;
                         $incident->save();
+                        $groupSent++;
+                    } else {
+                        $groupFailed++;
+                    }
+                }
+
+                if ($new) {
+                    if ($channel->number()) {
+                        $message = $this->buildWhatsAppAlertMessage($code, $total, $activeCount, $inactiveCount, $inactivePercent, $now, $incident->action_url, $diagnostic);
+                        $message .= "\n".NocMapLink::create('Gangguan wilayah '.$code, $data['inactive_customers']);
+                        if ($channel->send($message)) {
+                            $sent++;
+                            $incident->alert_message_sent = $message;
+                            $incident->save();
+                        }
                     }
 
                     $alertedIncidents[] = $incident;
@@ -447,11 +496,14 @@ class AreaOutageMonitorService
         return [
             'status' => 'success',
             'scanned_at' => now()->toIso8601String(),
-            'total_customers_checked' => $customers->count(),
+            'total_customers_checked' => $customerCount,
             'total_areas' => count($areas),
             'outage_areas_count' => count($outageAreas),
             'new_incidents_created' => count($alertedIncidents),
-            'alerts_sent' => $sent,
+            'alerts_sent' => $sent + $groupSent,
+            'owner_alerts_sent' => $sent,
+            'group_alerts_sent' => $groupSent,
+            'group_alerts_failed' => $groupFailed,
             'incidents' => $alertedIncidents,
             'areas' => array_values($areas),
         ];
@@ -617,7 +669,7 @@ class AreaOutageMonitorService
         int $inactiveCount,
         float $inactivePercent,
         Carbon $time,
-        string $actionUrl,
+        ?string $actionUrl,
         ?array $diagnostic = null
     ): string {
         $formattedTime = $time->copy()->timezone('Asia/Jakarta')->translatedFormat('d M Y, H:i') . ' WIB';
@@ -645,6 +697,10 @@ class AreaOutageMonitorService
                 . "🎯 *Indikasi:* {$causeIcon} {$causeTitle} (Keyakinan: {$score}%)\n"
                 . "📋 *Analisa:* {$summary}\n"
                 . "💡 *Saran Tindakan:* {$firstAction}\n";
+        }
+
+        if ($actionUrl === null) {
+            return $msg . "\nPeta jaringan (perlu login): " . url('/monitoring-maps');
         }
 
         $msg .= "\nSilakan tentukan tindakan melalui link berikut:\n"
