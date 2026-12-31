@@ -1732,6 +1732,28 @@ app.get('/groups', async (req, res) => {
     }
 });
 
+// Verify one existing chat without loading unrelated conversations or joining a group.
+app.post('/groups/lookup', async (req, res) => {
+    const id = req.body?.id;
+    if (typeof id !== 'string' || id.length > 100 || !/^\d+(?:-\d+)?@g\.us$/.test(id)) {
+        return res.status(400).json({ success: false });
+    }
+    try {
+        if (!(await getRealtimeStatus()).ready) {
+            return res.status(503).json({ success: false });
+        }
+        const chat = await client.getChatById(id);
+        const actualId = chat?.id?._serialized || chat?.id;
+        const name = chat?.name || chat?.formattedTitle;
+        if (actualId !== id || chat.isGroup !== true || typeof name !== 'string' || !name.trim()) {
+            return res.json({ success: true, groups: [] });
+        }
+        return res.json({ success: true, groups: [{ id: actualId, name }] });
+    } catch {
+        return res.status(502).json({ success: false });
+    }
+});
+
 app.post('/groups/resolve-invite', async (req, res) => {
     const { inviteUrl, joinIfNecessary } = req.body;
     if (!inviteUrl) {

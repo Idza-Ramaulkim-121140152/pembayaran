@@ -35,15 +35,37 @@ class CheckAreaOutagesCommand extends Command
                     return self::FAILURE;
                 }
                 try {
-                    $response = app(WhatsAppGatewayService::class)->get('/groups', [], 20);
-                    $verified = $response->successful() && $response->json('success') === true
-                        && collect($response->json('groups'))->contains(fn ($group) =>
-                            ($group['id'] ?? null) === $id && trim($group['name'] ?? '') === $name);
+                    $gateway = app(WhatsAppGatewayService::class);
+                    $response = $gateway->post('/groups/lookup', ['id' => $id], 30);
+                    // Compatibility with the previous gateway during a rolling release.
+                    if ($response->status() === 404) {
+                        $response = $gateway->get('/groups', [], 30);
+                    }
                 } catch (\Throwable) {
-                    $verified = false;
+                    $this->error('Tidak dapat menghubungi gateway dalam 30 detik. Periksa layanan dan WA_GATEWAY_URL.');
+                    return self::FAILURE;
                 }
-                if (!$verified) {
-                    $this->error('Gateway belum memverifikasi nama dan ID grup. Pengaturan tidak berubah.');
+                if (!$response->successful() || $response->json('success') !== true || !is_array($response->json('groups'))) {
+                    $reason = match ($response->status()) {
+                        401, 403 => 'Akses ditolak. Periksa konfigurasi WA_GATEWAY_SECRET.',
+                        503 => 'WhatsApp belum siap. Periksa sesi gateway.',
+                        502 => 'Gateway belum dapat membaca grup tujuan. Periksa sesi dan keanggotaan grup.',
+                        default => 'Gateway gagal memuat daftar grup. Pastikan proses gateway sudah memuat kode terbaru.',
+                    };
+                    $this->error('HTTP '.$response->status().' — '.$reason);
+                    return self::FAILURE;
+                }
+                $groups = collect($response->json('groups'));
+                $group = $groups->first(fn ($item) => ($item['id'] ?? null) === $id);
+                if (!$group || trim((string) ($group['name'] ?? '')) !== $name) {
+                    $this->error(match (true) {
+                        $groups->isEmpty() => 'Grup tujuan belum terbaca. Periksa akun dan sinkronisasi WhatsApp.',
+                        (bool) $group => 'ID ditemukan dengan nama berbeda. Periksa nama grup tersimpan.',
+                        $groups->contains(fn ($item) => trim((string) ($item['name'] ?? '')) === $name)
+                            => 'Nama ditemukan dengan ID berbeda. Periksa grup tujuan sebelum menyimpan ulang.',
+                        default => 'Grup tidak ditemukan. Periksa keanggotaan akun gateway.',
+                    });
+                    $this->warn('Pengaturan tidak berubah.');
                     return self::FAILURE;
                 }
                 SiteSetting::set(AreaOutageMonitorService::SETTING_AUTO_GROUP, json_encode(compact('id', 'name'), JSON_THROW_ON_ERROR));

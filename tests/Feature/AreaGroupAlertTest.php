@@ -49,11 +49,13 @@ class AreaGroupAlertTest extends TestCase
     public function test_confirmed_group_is_independent_of_manual_selection_and_owner(): void
     {
         Http::fake([
-            '*/groups' => Http::response(['success' => true, 'groups' => [self::GROUP]]),
+            '*/groups/lookup' => Http::response(['success' => true, 'groups' => [self::GROUP]]),
             '*/send' => Http::response(['success' => true]),
         ]);
         $this->enable();
         Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request->method() === 'POST'
+            && $request->data() === ['id' => self::GROUP['id']]);
         SiteSetting::set(AreaOutageMonitorService::SETTING_GROUP_ID, '999@g.us');
         $this->assertSame(0, $this->scan(3)['group_alerts_sent']);
         $this->assertSame(1, $this->scan()['group_alerts_sent']);
@@ -80,7 +82,7 @@ class AreaGroupAlertTest extends TestCase
     {
         config(['services.noc_owner_whatsapp' => '081123456789']);
         Http::fake([
-            '*/groups' => Http::response(['success' => true, 'groups' => [self::GROUP]]),
+            '*/groups/lookup' => Http::response(['success' => true, 'groups' => [self::GROUP]]),
             '*/send' => Http::sequence()->push(['success' => false])->push(['success' => true])->push(['success' => true]),
         ]);
         $this->enable();
@@ -98,9 +100,33 @@ class AreaGroupAlertTest extends TestCase
 
     public function test_same_name_with_wrong_id_does_not_enable_delivery(): void
     {
-        Http::fake(['*/groups' => Http::response(['success' => true, 'groups' => [['id' => '999@g.us'] + self::GROUP]])]);
-        $this->artisan('network:check-area-outages', ['--enable-group' => self::GROUP['name']])->assertFailed();
+        Http::fake(['*/groups/lookup' => Http::response(['success' => true, 'groups' => [['id' => '999@g.us'] + self::GROUP]])]);
+        $this->artisan('network:check-area-outages', ['--enable-group' => self::GROUP['name']])
+            ->expectsOutputToContain('Nama ditemukan dengan ID berbeda')->assertFailed();
         $this->assertSame(0, $this->scan()['alerts_sent']);
         Http::assertSentCount(1);
+    }
+
+    public function test_legacy_gateway_can_still_verify_by_list(): void
+    {
+        Http::fake([
+            '*/groups/lookup' => Http::response([], 404),
+            '*/groups' => Http::response(['success' => true, 'groups' => [self::GROUP]]),
+        ]);
+        $this->enable();
+        Http::assertSentCount(2);
+    }
+
+    public function test_gateway_errors_leave_existing_destination_intact(): void
+    {
+        Http::fake(['*/groups/lookup' => Http::sequence()->push([], 401)->push([], 503)->push([], 500)]);
+        $saved = json_encode(self::GROUP);
+        SiteSetting::set(AreaOutageMonitorService::SETTING_AUTO_GROUP, $saved);
+        foreach (['Akses ditolak', 'WhatsApp belum siap', 'gagal memuat daftar grup'] as $reason) {
+            $this->artisan('network:check-area-outages', ['--enable-group' => self::GROUP['name']])
+                ->expectsOutputToContain($reason)->assertFailed();
+            $this->assertSame($saved, SiteSetting::get(AreaOutageMonitorService::SETTING_AUTO_GROUP));
+        }
+        Http::assertSentCount(3);
     }
 }
