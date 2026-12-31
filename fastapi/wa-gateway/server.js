@@ -1687,6 +1687,19 @@ app.get('/debug/payment-forward-log', (req, res) => {
     });
 });
 
+const { readGroupHeaders } = require('./read-groups');
+
+async function fallbackGroups(res, id) {
+    try {
+        const groups = await readGroupHeaders(client, id);
+        return res.json({ success: true, groups, count: groups.length });
+    } catch (error) {
+        const reason = error.code === 'NO_GROUP_STORE' ? 'group_store_unavailable' : 'group_read_failed';
+        console.warn('WhatsApp group lookup:', reason);
+        return res.status(502).json({ success: false, groups: [], error: reason });
+    }
+}
+
 app.get('/groups', async (req, res) => {
     const current = await getRealtimeStatus();
 
@@ -1722,13 +1735,8 @@ app.get('/groups', async (req, res) => {
             groups,
             count: groups.length
         });
-    } catch (err) {
-        console.error('❌ Error mengambil daftar grup:', err.message);
-        res.status(500).json({
-            success: false,
-            groups: [],
-            error: err.message
-        });
+    } catch {
+        return fallbackGroups(res);
     }
 });
 
@@ -1750,7 +1758,7 @@ app.post('/groups/lookup', async (req, res) => {
         }
         return res.json({ success: true, groups: [{ id: actualId, name }] });
     } catch {
-        return res.status(502).json({ success: false });
+        return fallbackGroups(res, id);
     }
 });
 
