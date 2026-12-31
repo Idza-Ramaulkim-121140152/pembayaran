@@ -8,6 +8,11 @@ use App\Models\Odp;
 use App\Services\AuditLogService;
 use App\Services\OdpNameGeneratorService;
 use App\Services\OdpPortService;
+use BaconQrCode\Renderer\Image\SvgImageBackEnd;
+use BaconQrCode\Renderer\ImageRenderer;
+use BaconQrCode\Renderer\RendererStyle\RendererStyle;
+use BaconQrCode\Writer;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Storage;
@@ -110,6 +115,45 @@ class OdpController extends Controller
     }
 
     // API Methods for React
+    public function labelsPdf(Request $request)
+    {
+        $ids = $request->validate([
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'required|integer|min:1|distinct',
+        ])['ids'];
+
+        $odps = Odp::forCustomers()->whereIn('id', $ids)
+            ->with(['desa:id,name', 'kecamatan:id,name', 'olt:id,name', 'ponPort:id,name'])
+            ->orderBy('nama')->get();
+        if ($odps->count() !== count($ids)) {
+            throw ValidationException::withMessages(['ids' => 'Ada ODP yang sudah tidak tersedia. Muat ulang daftar dan pilih kembali.']);
+        }
+
+        $writer = new Writer(new ImageRenderer(new RendererStyle(240), new SvgImageBackEnd()));
+        $labels = $odps->map(function (Odp $odp) use ($writer) {
+            $svg = $writer->writeString(url("/odp-scanner?odp_id={$odp->id}"));
+            return [
+                'name' => $odp->nama,
+                'ports' => $odp->port_capacity,
+                'ratio' => $odp->rasio_distribusi ?: '—',
+                'location' => trim((string) $odp->alamat_detail, " .-") ?: '—',
+                'area' => implode(', ', array_filter([$odp->desa?->name, $odp->kecamatan?->name])) ?: '—',
+                'olt' => $odp->olt?->name ?: '—',
+                'pon' => $odp->ponPort?->name ?: '—',
+                'gps' => $odp->latitude !== null && $odp->longitude !== null
+                    ? sprintf('%.7f, %.7f', $odp->latitude, $odp->longitude) : '—',
+                'qr' => 'data:image/svg+xml;base64,'.base64_encode($svg),
+            ];
+        });
+
+        $pdf = Pdf::loadView('odp.labels', ['sheets' => $labels->chunk(10)])->setPaper('a4', 'portrait');
+        return response($pdf->output(), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="label-odp-a4.pdf"',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
     public function apiIndex()
     {
         $odps = Odp::forCustomers()->with(['kecamatan:id,name,code', 'desa:id,name,code', 'dusun:id,name,code'])

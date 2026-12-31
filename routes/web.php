@@ -448,6 +448,8 @@ Route::middleware(['auth', 'track.user.activity'])->group(function () {
         Route::get('/api/odp', [OdpController::class, 'apiIndex'])->name('api.odp.index');
         Route::post('/api/odp', [OdpController::class, 'apiStore'])->name('api.odp.store');
         Route::get('/api/odp/{odp}', [OdpController::class, 'apiShow'])->name('api.odp.show');
+        Route::post('/api/odp/labels.pdf', [OdpController::class, 'labelsPdf'])
+            ->middleware('permission:odp.view')->name('api.odp.labels.pdf');
         Route::post('/api/odp/{odp}', [OdpController::class, 'apiUpdate'])->name('api.odp.update');
         Route::put('/api/odp/{odp}', [OdpController::class, 'apiUpdate'])->name('api.odp.update.put');
         Route::delete('/api/odp/{odp}', [OdpController::class, 'apiDestroy'])->name('api.odp.destroy');

@@ -24,6 +24,7 @@ import {
     Layers,
     Info,
 } from 'lucide-react';
+import OdpLabelPicker from './OdpLabelPicker';
 import Modal from '../../components/common/Modal';
 import odpPortService from '../../services/odpPortService';
 
@@ -62,6 +63,7 @@ export default function OdpPortScannerPage({ embedded = false, initialOdpIdProp 
     const [swapping, setSwapping] = useState(false);
 
     // Modal: Print Sticker
+    const [labelPicker, setLabelPicker] = useState(false);
     const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
     const [autoAssigning, setAutoAssigning] = useState(false);
 
@@ -357,6 +359,11 @@ export default function OdpPortScannerPage({ embedded = false, initialOdpIdProp 
                         >
                             {isScanning ? <CameraOff size={18} /> : <Camera size={18} />}
                             <span>{isScanning ? 'Tutup Kamera' : '📷 Scan QR Kamera'}</span>
+                        </button>
+
+                        <button type="button" onClick={() => setLabelPicker(true)}
+                            className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800">
+                            <Printer size={16}/> Cetak label A4
                         </button>
 
                         {odpData && (
@@ -1009,7 +1016,7 @@ export default function OdpPortScannerPage({ embedded = false, initialOdpIdProp 
                                 <div className="space-y-1 text-xs">
                                     <p><strong>Lokasi:</strong> {odpData.alamat_detail || '-'}</p>
                                     <p><strong>Wilayah:</strong> Desa {odpData.wilayah?.desa || '-'} ({odpData.wilayah?.kecamatan || '-'})</p>
-                                    <p><strong>OLT / PON:</strong> {odpData.olt || 'OLT 1'} · {odpData.pon_port || 'PON 1'}</p>
+                                    <p><strong>OLT / PON:</strong> {odpData.olt || '—'} · {odpData.pon_port || '—'}</p>
                                     <p><strong>Rasio:</strong> {odpData.rasio_distribusi || '1:8'}</p>
                                     <p className="text-[10px] text-gray-500 font-mono">
                                         GPS: {odpData.latitude}, {odpData.longitude}
@@ -1022,6 +1029,10 @@ export default function OdpPortScannerPage({ embedded = false, initialOdpIdProp 
                             </div>
                         </div>
 
+                        <button type="button" onClick={() => {setIsPrintModalOpen(false); setLabelPicker(true);}}
+                            className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 p-3 text-sm font-semibold text-white">
+                            <Printer size={16}/> Cetak semua atau pilih ODP · PDF A4
+                        </button>
                         <div className="flex justify-end gap-2 pt-2">
                             <button
                                 type="button"
@@ -1042,6 +1053,8 @@ export default function OdpPortScannerPage({ embedded = false, initialOdpIdProp 
                     </div>
                 </Modal>
             )}
+            {labelPicker && <OdpLabelPicker odps={odps}
+                onRetry={loadOdpsList} onClose={() => setLabelPicker(false)}/>}
         </div>
     );
 }

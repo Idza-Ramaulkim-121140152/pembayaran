@@ -9,6 +9,9 @@ const odpPortService = {
     autoAssignPorts: (odpId) => apiClient.post(`/odp/${odpId}/ports/auto-assign`),
     autoAssignAllPorts: () => apiClient.post('/odp/ports/auto-assign-all'),
     getCustomers: (params = {}) => apiClient.get('/customers', { params }),
+    labelsPdf: ids => apiClient.post('/odp/labels.pdf', {ids}, {
+        responseType: 'blob', timeout: 90000, headers: {Accept: 'application/json, application/pdf'},
+    }),
     getOdps: (params = {}) => apiClient.get('/odp', { params }),
 };
 
